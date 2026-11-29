@@ -1,3 +1,5 @@
+import { WorkerEntrypoint } from 'cloudflare:workers';
+import { readBroadcastRecipients } from '$lib/server/broadcastRecipients';
 import { bookingsApiFromEnv } from '$lib/server/bookingsApi';
 import { cacheApiReadStore } from '$lib/server/keptReads';
 import { createPositionsReader } from '$lib/server/positions';
@@ -41,3 +43,14 @@ export default {
 		if (errors.length > 0) throw new AggregateError(errors, 'Scheduled job failed');
 	}
 } satisfies ExportedHandler<Cloudflare.Env>;
+
+/**
+ * RPC for other Indy Center Workers, bound with `"entrypoint": "CommunityRpc"`. Service bindings
+ * aren't reachable from the internet; only Workers that declare the binding can call it.
+ */
+export class CommunityRpc extends WorkerEntrypoint<Cloudflare.Env> {
+	/** The email worker's broadcast recipients: roster members with the email on their account. */
+	getBroadcastRecipients() {
+		return readBroadcastRecipients(drizzle(this.env.DB));
+	}
+}
