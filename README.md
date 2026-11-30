@@ -10,7 +10,7 @@ Routes:
 
 - `src/hooks.server.ts` — auth gate; reads the `session` cookie, validates it against D1, populates `locals.user`, `locals.session`, `locals.roles` (for identity sessions, roles are refreshed from the identity server at most every 5 minutes). Also gives each request its CMS client, `locals.cms`, the CMS positions catalogue's reader, `locals.positions`, and the booking system's client, `locals.bookings` (undefined without its settings).
 - `src/routes/+layout.server.ts` — every page's data: the signed-in member, their header name, roles, and the CMS positions catalogue that the layout hands to Centerline (`setPositions`).
-- `src/routes/login`, `src/routes/logout` — sign-in and sign-out; `src/routes/login/connect/` starts the OAuth flow, `src/routes/login/identity/callback/` and `src/routes/login/connect/callback/` finish it.
+- `src/routes/login`, `src/routes/logout` — sign-in and sign-out; `src/routes/login/connect/` starts the OAuth flow, `src/routes/login/identity/callback/` and `src/routes/login/connect/callback/` finish it. Signing out goes on to the identity server's `/logout`, which ends the member's sessions in every app.
 - `src/routes/roster/` — controller roster page.
 - `src/routes/staff/` — the staff page: who holds each staff position and team section.
 - `src/routes/bookings/` — position bookings, on a calendar and a list; admins only for now. See [Bookings](#bookings).

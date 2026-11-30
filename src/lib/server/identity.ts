@@ -202,7 +202,8 @@ export async function fetchUserinfo(accessToken: string): Promise<Userinfo | nul
 export async function revokeToken(accessToken: string): Promise<void> {
 	await fetch(identityUrl('/oauth/revoke'), {
 		method: 'POST',
-		body: new URLSearchParams({ token: accessToken })
+		body: new URLSearchParams({ token: accessToken }),
+		signal: AbortSignal.timeout(5000)
 	});
 }
 
