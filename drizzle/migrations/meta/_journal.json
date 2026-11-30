@@ -120,6 +120,13 @@
 			"when": 1795743475002,
 			"tag": "0016_event_briefings",
 			"breakpoints": true
+		},
+		{
+			"idx": 17,
+			"version": "6",
+			"when": 1796072583328,
+			"tag": "0017_drop_old_credential_tables",
+			"breakpoints": true
 		}
 	]
 }

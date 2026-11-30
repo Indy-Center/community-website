@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { userCertificationsTable } from '$lib/db/schema/certifications';
-import { userEndorsementsTable } from '$lib/db/schema/endorsements';
 import { usersTable } from '$lib/db/schema/users';
 import type { Database } from '$lib/server/db';
 import { seedMember, testDb } from '$lib/testing/db';
@@ -65,13 +63,11 @@ async function becomeController() {
 }
 
 describe('a user who becomes a controller', () => {
-	it('is made a controller and gets no rows in the old certification and endorsement tables', async () => {
+	it('is made a controller', async () => {
 		await becomeController();
 
 		const user = await db.query.usersTable.findFirst({ where: eq(usersTable.id, 'user-1') });
 		expect(user?.membership).toBe('controller');
-		expect(await db.select().from(userCertificationsTable)).toEqual([]);
-		expect(await db.select().from(userEndorsementsTable)).toEqual([]);
 	});
 
 	it('sends the senior staff alert without a credential field', async () => {
