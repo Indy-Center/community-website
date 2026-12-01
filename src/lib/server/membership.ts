@@ -168,8 +168,13 @@ async function findFreeInitials(db: Database, user: User) {
 		.map((user) => user.operatingInitials!)
 		.concat(BANNED_TWO_LETTER_COMBINATIONS);
 
+	// Identity takes two letters A to Z, so a pair with an accent or punctuation is never offered
 	const combinations = generateOperatingInitialCombinations(user.firstName, user.lastName);
-	return combinations.find((combination) => !existingInitials.includes(combination)) ?? null;
+	return (
+		combinations.find(
+			(combination) => /^[A-Z]{2}$/.test(combination) && !existingInitials.includes(combination)
+		) ?? null
+	);
 }
 
 async function writeOperatingInitialsFor(db: Database, user: User, initials: string) {

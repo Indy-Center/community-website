@@ -97,6 +97,15 @@ describe('a user who becomes a controller', () => {
 		expect(user?.operatingInitials).toBe('SE');
 	});
 
+	it('is given a pair of A to Z letters when the first its name makes is not one', async () => {
+		await db.update(usersTable).set({ lastName: 'Jones Jr.' }).where(eq(usersTable.id, 'user-1'));
+
+		await becomeController();
+
+		const user = await db.query.usersTable.findFirst({ where: eq(usersTable.id, 'user-1') });
+		expect(user?.operatingInitials).toBe('JR');
+	});
+
 	it('keeps the row unchanged and logs the error when identity refuses', async () => {
 		identityPatchStatus = 403;
 		const logged = vi.spyOn(logger, 'error').mockImplementation(() => {});
@@ -238,6 +247,38 @@ describe('a controller with no initials, on a roster sync', () => {
 		expect(lines).toHaveLength(1);
 		expect(lines[0]).toContain('Could not write operating initials PR');
 		expect(lines[0]).toContain('200001');
+	});
+
+	// Identity takes two letters A to Z and refuses anything else
+	it.each([
+		['a full stop', 'Casey', 'Jones Jr.', 'JR'],
+		['an accent', 'Casey', 'André', 'AR']
+	])(
+		'is given the first pair of A to Z letters from a name with %s',
+		async (_, first, last, pair) => {
+			await seedController(1, first, last);
+
+			await syncUserMembership(db, (await rowOf('ctrl-1'))!);
+
+			expect((await rowOf('ctrl-1'))?.operatingInitials).toBe(pair);
+			expect(identityPatches()).toHaveLength(1);
+			expect(JSON.parse((identityPatches()[0][1] as { body: string }).body)).toEqual({
+				operating_initials: pair
+			});
+		}
+	);
+
+	it('gets nothing written and nothing logged when its name makes no A to Z pair', async () => {
+		await seedController(1, 'Łucja', 'Łoś');
+		const logs = spyOnLogger();
+
+		await syncUserMembership(db, (await rowOf('ctrl-1'))!);
+		const lines = logs.lines();
+		logs.restore();
+
+		expect(lines).toEqual([]);
+		expect(identityCalls()).toEqual([]);
+		expect((await rowOf('ctrl-1'))?.operatingInitials).toBeNull();
 	});
 
 	it('gives two such controllers different pairs in one run', async () => {
