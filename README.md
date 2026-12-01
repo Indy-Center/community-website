@@ -314,6 +314,12 @@ client token there, so it uses the member's own session token.
 
 A leaver keeps their operating initials, locally and in identity.
 
+Initials are two letters A to Z, as identity requires, so pairs with accents or punctuation in them are
+skipped. A controller with no initials (identity refused the write when they became a controller, or
+none of the pairs their name can make was free then) is tried again on each roster run, and when that member
+signs in. The retry logs only when it assigns a pair or identity refuses; finding no free pair logs
+nothing and writes nothing, and a retry that succeeds sends no staff alert.
+
 ### The one-time copy into identity
 
 `npm run copy-profiles` copies what community holds today into identity: each member's preferred
