@@ -50,6 +50,10 @@ export async function syncUserMembership(db: Database, user: User) {
 		// Do leaving controller processing
 		await processLeavingController(db, user);
 	} else if (controller && user.membership === 'controller') {
+		// A controller left without initials (a refused write, or no free pair) is tried again
+		if (!user.operatingInitials) {
+			await grantOperatingInitials(db, user, { retry: true });
+		}
 		await grantRoles(db, user, controller);
 	}
 }
@@ -110,8 +114,22 @@ async function processNewController(db: Database, user: User, controller: Vatsim
  * - If there is a conflict, Second Initial of First Name + Second Initial of Last Name
  * - If there is a conflict, Third Initial of First Name + Third Initial of Last Name
  * - and so on. If fail, set to null.
+ *
+ * With `retry`, for a controller who already has no initials: the row is read again first, so a
+ * `user` that is out of date never replaces initials the row holds, and finding no free pair
+ * writes and logs nothing (the row is already null).
  */
-async function grantOperatingInitials(db: Database, user: User) {
+async function grantOperatingInitials(db: Database, user: User, options = { retry: false }) {
+	if (options.retry) {
+		const current = await db.query.usersTable.findFirst({
+			where: eq(usersTable.id, user.id),
+			columns: { operatingInitials: true }
+		});
+		if (!current || current.operatingInitials) {
+			return current?.operatingInitials ?? null;
+		}
+	}
+
 	// Check if user already has operating initials
 	if (user.operatingInitials) {
 		logger.info(
@@ -153,6 +171,10 @@ async function grantOperatingInitials(db: Database, user: User) {
 			`Granted operating initials ${initials} for ${user.id} (${user.cid} -> ${user.firstName} ${user.lastName})`
 		);
 		return initials;
+	}
+
+	if (options.retry) {
+		return null;
 	}
 
 	await db.update(usersTable).set({ operatingInitials: null }).where(eq(usersTable.id, user.id));
