@@ -54,6 +54,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	// Spies are put back even when an assertion failed before the test restored them
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
 
@@ -144,7 +146,6 @@ function spyOnLogger() {
 	);
 	return {
 		lines: () => spies.flatMap((spy) => spy.mock.calls.map((call) => String(call[0]))),
-		errors: () => vi.mocked(logger.error).mock.calls.map((call) => String(call[0])),
 		restore: () => spies.forEach((spy) => spy.mockRestore())
 	};
 }
@@ -286,6 +287,11 @@ describe('a controller with no initials, on a roster sync', () => {
 		expect(identityCalls()).toEqual([]);
 		expect(update).not.toHaveBeenCalled();
 		expect((await rowOf('ctrl-1'))?.operatingInitials).toBeNull();
+
+		// Not vacuous: once one of those pairs is free, the same sync grants it
+		await db.delete(usersTable).where(eq(usersTable.id, `held-${taken.indexOf('SE')}`));
+		await syncUserMembership(db, user);
+		expect((await rowOf('ctrl-1'))?.operatingInitials).toBe('SE');
 	});
 });
 
@@ -303,8 +309,13 @@ describe('a controller who already has initials', () => {
 		expect(identityCalls()).toEqual([]);
 		expect((await rowOf('ctrl-1'))?.operatingInitials).toBe('CP');
 		expect((await rowOf('ctrl-2'))?.operatingInitials).toBe('RS');
-		// Only the sync's own start, demotion, promotion and completion lines
-		expect(lines.filter((line) => /ctrl-|200001|200002/.test(line))).toEqual([]);
+		// Nothing but the sync's own summary lines
+		expect(lines).toEqual([
+			'Starting bulk membership sync...',
+			'Demoted 0 users from controller to community',
+			'Promoted 0 users from community to controller',
+			'Bulk membership sync complete: 2 controllers synced'
+		]);
 	});
 
 	it('is not given a pair again by a caller holding a stale user without them', async () => {
