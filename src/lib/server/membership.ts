@@ -52,7 +52,7 @@ export async function syncUserMembership(db: Database, user: User) {
 	} else if (controller && user.membership === 'controller') {
 		// A controller left without initials (a refused write, or no free pair) is tried again
 		if (!user.operatingInitials) {
-			await grantOperatingInitials(db, user, { retry: true });
+			await retryOperatingInitials(db, user);
 		}
 		await grantRoles(db, user, controller);
 	}
@@ -114,22 +114,8 @@ async function processNewController(db: Database, user: User, controller: Vatsim
  * - If there is a conflict, Second Initial of First Name + Second Initial of Last Name
  * - If there is a conflict, Third Initial of First Name + Third Initial of Last Name
  * - and so on. If fail, set to null.
- *
- * With `retry`, for a controller who already has no initials: the row is read again first, so a
- * `user` that is out of date never replaces initials the row holds, and finding no free pair
- * writes and logs nothing (the row is already null).
  */
-async function grantOperatingInitials(db: Database, user: User, options = { retry: false }) {
-	if (options.retry) {
-		const current = await db.query.usersTable.findFirst({
-			where: eq(usersTable.id, user.id),
-			columns: { operatingInitials: true }
-		});
-		if (!current || current.operatingInitials) {
-			return current?.operatingInitials ?? null;
-		}
-	}
-
+async function grantOperatingInitials(db: Database, user: User) {
 	// Check if user already has operating initials
 	if (user.operatingInitials) {
 		logger.info(
@@ -138,6 +124,39 @@ async function grantOperatingInitials(db: Database, user: User, options = { retr
 		return user.operatingInitials;
 	}
 
+	const initials = await findFreeInitials(db, user);
+	if (initials) {
+		return writeOperatingInitialsFor(db, user, initials);
+	}
+
+	await db.update(usersTable).set({ operatingInitials: null }).where(eq(usersTable.id, user.id));
+	logger.info(
+		`No operating initials found for ${user.id} (${user.cid} -> ${user.firstName} ${user.lastName})`
+	);
+	return null;
+}
+
+/**
+ * Tries again for a controller the sync found without initials. The row is read again first, so a
+ * `user` that is out of date never replaces initials the row holds. Finding no free pair writes
+ * and logs nothing (the row is already null); this runs for every such controller on each sync.
+ */
+async function retryOperatingInitials(db: Database, user: User) {
+	const current = await db.query.usersTable.findFirst({
+		where: eq(usersTable.id, user.id),
+		columns: { operatingInitials: true }
+	});
+	if (!current || current.operatingInitials) {
+		return;
+	}
+
+	const initials = await findFreeInitials(db, user);
+	if (initials) {
+		await writeOperatingInitialsFor(db, user, initials);
+	}
+}
+
+async function findFreeInitials(db: Database, user: User) {
 	const existingInitials = (
 		await db.query.usersTable.findMany({
 			where: isNotNull(usersTable.operatingInitials),
@@ -150,38 +169,28 @@ async function grantOperatingInitials(db: Database, user: User, options = { retr
 		.concat(BANNED_TWO_LETTER_COMBINATIONS);
 
 	const combinations = generateOperatingInitialCombinations(user.firstName, user.lastName);
-	const initials = combinations.find((combination) => !existingInitials.includes(combination));
+	return combinations.find((combination) => !existingInitials.includes(combination)) ?? null;
+}
 
-	if (initials) {
-		// Identity first: the local row only follows what identity accepted
-		try {
-			await writeOperatingInitials(env, user.cid, initials);
-		} catch (error) {
-			logger.error(
-				`Could not write operating initials ${initials} to identity for ${user.id} (${user.cid})`,
-				error
-			);
-			return null;
-		}
-		await db
-			.update(usersTable)
-			.set({ operatingInitials: initials })
-			.where(eq(usersTable.id, user.id));
-		logger.info(
-			`Granted operating initials ${initials} for ${user.id} (${user.cid} -> ${user.firstName} ${user.lastName})`
+async function writeOperatingInitialsFor(db: Database, user: User, initials: string) {
+	// Identity first: the local row only follows what identity accepted
+	try {
+		await writeOperatingInitials(env, user.cid, initials);
+	} catch (error) {
+		logger.error(
+			`Could not write operating initials ${initials} to identity for ${user.id} (${user.cid})`,
+			error
 		);
-		return initials;
-	}
-
-	if (options.retry) {
 		return null;
 	}
-
-	await db.update(usersTable).set({ operatingInitials: null }).where(eq(usersTable.id, user.id));
+	await db
+		.update(usersTable)
+		.set({ operatingInitials: initials })
+		.where(eq(usersTable.id, user.id));
 	logger.info(
-		`No operating initials found for ${user.id} (${user.cid} -> ${user.firstName} ${user.lastName})`
+		`Granted operating initials ${initials} for ${user.id} (${user.cid} -> ${user.firstName} ${user.lastName})`
 	);
-	return null;
+	return initials;
 }
 
 async function grantRoles(db: Database, user: User, controller: VatsimController | null) {
