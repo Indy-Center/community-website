@@ -4,7 +4,7 @@ SvelteKit app deployed to `flyindycenter.com`. Handles the public-facing communi
 
 ## Project layout
 
-One SvelteKit app at the repository root, deployed as the `community-website` Worker. `src/worker.ts` is its entry point: it serves the site, and every 5 minutes its cron refreshes the roster (then syncs memberships and the booking system's roster and T2 from it) and sends booking reminders.
+One SvelteKit app at the repository root, deployed as the `community-website` Worker. `src/worker.ts` is its entry point: it serves the site, and every 5 minutes its cron refreshes the roster (then syncs memberships and the booking system's roster and T2 from it) and sends booking reminders. It also exports `CommunityRpc`, the entrypoint other Workers call ([RPC for other Workers](#rpc-for-other-workers)).
 
 Routes:
 
@@ -88,6 +88,35 @@ Every page names a member through `memberName` in `src/lib/members.ts`: their pr
 else, with name privacy, their first name and CID ("Jordan 1000001"); else their first and last
 name. A page any visitor sees sends that name (`shownMember`), never the name columns, and no page
 works a private name out itself.
+
+## RPC for other Workers
+
+`src/worker.ts` exports a `CommunityRpc` `WorkerEntrypoint` beside its fetch and scheduled
+handlers. Another Worker on the account binds to it:
+
+```jsonc
+"services": [{ "binding": "COMMUNITY", "service": "community-website", "entrypoint": "CommunityRpc" }]
+```
+
+It has one read-only method. `getBio(cid)` returns the bio a member wrote on their profile,
+by VATSIM CID, trimmed; null for a CID with no site account, no bio, or a bio of only spaces.
+Nothing else about the member is served. It reads the database on each call, so an edited or
+cleared bio shows on the next. The training app reads it for a student's "Your teacher" panel;
+the bio itself stays the site's.
+
+There is no types package: a caller keeps its own copy of the types, and whoever changes a
+method's shape here changes the caller's copy too. The caller types its binding as:
+
+```ts
+interface CommunityRpc extends Rpc.WorkerEntrypointBranded {
+	getBio(cid: string): Promise<string | null>;
+}
+// In the caller's Env:
+COMMUNITY: Service<CommunityRpc>;
+```
+
+Adding a method breaks no caller. Renaming, removing or retyping one does, mid-deploy, unless
+the old shape stays until every caller has moved.
 
 ## The profile page
 
@@ -561,6 +590,8 @@ row of the roster copy or hidden last name.
 
 The roster refresh is tested through the cron job with a fake `{ getRoster }`
 in place of the `TRAINING` binding (`src/lib/server/triggers/processRoster.test.ts`).
+The `CommunityRpc` entrypoint only delegates, so its behaviour is tested in the function it
+calls (`src/lib/server/memberBio.test.ts`).
 A migration that moves data is tested by building the database from the
 migrations before it (`testDbBefore()`), inserting rows in the old shape, then
 applying the rest.
