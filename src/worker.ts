@@ -1,5 +1,4 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import type { CommunityRpc as Contract } from '$rpc';
 import { bookingsApiFromEnv } from '$lib/server/bookingsApi';
 import { cacheApiReadStore } from '$lib/server/keptReads';
 import { createPositionsReader } from '$lib/server/positions';
@@ -48,10 +47,10 @@ export default {
 /**
  * The read-only RPC other Workers bind to (`entrypoint: "CommunityRpc"`); the training app
  * reads a teacher's bio here. A thin delegate: each method hands the database to a tested
- * function. Its contract is `rpc/src/index.ts`, and `src/worker.test.ts` fails the type check
- * if this class and it differ; how to change it is there too.
+ * function. Callers keep their own copy of its types (README, RPC for other Workers): change a
+ * method's shape only together with them.
  */
-export class CommunityRpc extends WorkerEntrypoint<Cloudflare.Env> implements Contract {
+export class CommunityRpc extends WorkerEntrypoint<Cloudflare.Env> {
 	getBio(cid: string): Promise<string | null> {
 		return readBio(drizzle(this.env.DB), cid);
 	}

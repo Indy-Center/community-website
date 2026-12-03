@@ -4,7 +4,7 @@ SvelteKit app deployed to `flyindycenter.com`. Handles the public-facing communi
 
 ## Project layout
 
-One SvelteKit app at the repository root, deployed as the `community-website` Worker. `src/worker.ts` is its entry point: it serves the site, and every 5 minutes its cron refreshes the roster (then syncs memberships and the booking system's roster and T2 from it) and sends booking reminders. It also exports `CommunityRpc`, the entrypoint other Workers call ([RPC for other Workers](#rpc-for-other-workers)), whose types are in `rpc/`.
+One SvelteKit app at the repository root, deployed as the `community-website` Worker. `src/worker.ts` is its entry point: it serves the site, and every 5 minutes its cron refreshes the roster (then syncs memberships and the booking system's roster and T2 from it) and sends booking reminders. It also exports `CommunityRpc`, the entrypoint other Workers call ([RPC for other Workers](#rpc-for-other-workers)).
 
 Routes:
 
@@ -104,19 +104,19 @@ Nothing else about the member is served. It reads the database on each call, so 
 cleared bio shows on the next. The training app reads it for a student's "Your teacher" panel;
 the bio itself stays the site's.
 
-The contract is `rpc/src/index.ts`, and `src/worker.ts` takes the class's types from it (as
-`$rpc`): `src/worker.test.ts` fails `npm run check` if the class and the contract differ.
-Adding a method is made there in place. A breaking change (renaming, removing or retyping a
-method) goes into a new entrypoint class, `CommunityRpcV2`, beside the old one, so a caller
-never breaks mid-deploy.
+There is no types package: a caller keeps its own copy of the types, and whoever changes a
+method's shape here changes the caller's copy too. The caller types its binding as:
 
-**Types for callers** are `rpc/`, a types-only package named `@indy-center/community-website`
-that exports `CommunityRpc` and `CommunityBinding`; type the binding in the caller's `Env` as
-`COMMUNITY: CommunityBinding`. Callers also need `@cloudflare/workers-types` (or `wrangler
-types`) for `Service` and `Rpc`. It isn't on npm yet: until it is, a caller copies
-`rpc/src/index.ts`. To publish it by hand, bump `version` in `rpc/package.json`, then run
-`npm ci && npm run release` in `rpc/` with an npm login that can publish to `@indy-center`.
-CI builds it on every PR, so a broken contract is caught before merge.
+```ts
+interface CommunityRpc extends Rpc.WorkerEntrypointBranded {
+	getBio(cid: string): Promise<string | null>;
+}
+// In the caller's Env:
+COMMUNITY: Service<CommunityRpc>;
+```
+
+Adding a method breaks no caller. Renaming, removing or retyping one does, mid-deploy, unless
+the old shape stays until every caller has moved.
 
 ## The profile page
 
@@ -591,8 +591,7 @@ row of the roster copy or hidden last name.
 The roster refresh is tested through the cron job with a fake `{ getRoster }`
 in place of the `TRAINING` binding (`src/lib/server/triggers/processRoster.test.ts`).
 The `CommunityRpc` entrypoint only delegates, so its behaviour is tested in the function it
-calls (`src/lib/server/memberBio.test.ts`); `src/worker.test.ts` is a type check, run by
-`npm run check`, that the class matches its contract in `rpc/`.
+calls (`src/lib/server/memberBio.test.ts`).
 A migration that moves data is tested by building the database from the
 migrations before it (`testDbBefore()`), inserting rows in the old shape, then
 applying the rest.
