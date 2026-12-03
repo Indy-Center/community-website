@@ -9,6 +9,11 @@ const config = {
 	kit: {
 		adapter: adapter(),
 
+		alias: {
+			// The CommunityRpc contract, which callers install or copy from rpc/ (README).
+			$rpc: 'rpc/src'
+		},
+
 		experimental: {
 			tracing: {
 				server: true

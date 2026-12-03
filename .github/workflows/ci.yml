@@ -21,3 +21,6 @@ jobs:
       - run: npm test
       - run: npm run check
       - run: npm run build
+      # The CommunityRpc types package (rpc/, README): caught here if it no longer builds.
+      - run: npm ci && npm run build
+        working-directory: rpc

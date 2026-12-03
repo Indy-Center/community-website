@@ -1,8 +1,11 @@
+import { WorkerEntrypoint } from 'cloudflare:workers';
+import type { CommunityRpc as Contract } from '$rpc';
 import { bookingsApiFromEnv } from '$lib/server/bookingsApi';
 import { cacheApiReadStore } from '$lib/server/keptReads';
 import { createPositionsReader } from '$lib/server/positions';
 import { drizzle } from '$lib/server/db';
 import { removeEndedEventRoles } from '$lib/server/eventRoles';
+import { readBio } from '$lib/server/memberBio';
 import { runProcessRoster } from '$lib/server/triggers/processRoster.js';
 import { runRemindBookings } from '$lib/server/triggers/remindBookings.js';
 import { setEnv } from '@indy-center/adapter-cloudflare/env-shim';
@@ -41,3 +44,15 @@ export default {
 		if (errors.length > 0) throw new AggregateError(errors, 'Scheduled job failed');
 	}
 } satisfies ExportedHandler<Cloudflare.Env>;
+
+/**
+ * The read-only RPC other Workers bind to (`entrypoint: "CommunityRpc"`); the training app
+ * reads a teacher's bio here. A thin delegate: each method hands the database to a tested
+ * function. Its contract is `rpc/src/index.ts`, and `src/worker.test.ts` fails the type check
+ * if this class and it differ. A breaking change goes in a new class, `CommunityRpcV2`.
+ */
+export class CommunityRpc extends WorkerEntrypoint<Cloudflare.Env> implements Contract {
+	getBio(cid: string): Promise<string | null> {
+		return readBio(drizzle(this.env.DB), cid);
+	}
+}

@@ -4,7 +4,7 @@ SvelteKit app deployed to `flyindycenter.com`. Handles the public-facing communi
 
 ## Project layout
 
-One SvelteKit app at the repository root, deployed as the `community-website` Worker. `src/worker.ts` is its entry point: it serves the site, and every 5 minutes its cron refreshes the roster (then syncs memberships and the booking system's roster and T2 from it) and sends booking reminders.
+One SvelteKit app at the repository root, deployed as the `community-website` Worker. `src/worker.ts` is its entry point: it serves the site, and every 5 minutes its cron refreshes the roster (then syncs memberships and the booking system's roster and T2 from it) and sends booking reminders. It also exports `CommunityRpc`, the entrypoint other Workers call ([RPC for other Workers](#rpc-for-other-workers)), whose types are in `rpc/`.
 
 Routes:
 
@@ -88,6 +88,35 @@ Every page names a member through `memberName` in `src/lib/members.ts`: their pr
 else, with name privacy, their first name and CID ("Jordan 1000001"); else their first and last
 name. A page any visitor sees sends that name (`shownMember`), never the name columns, and no page
 works a private name out itself.
+
+## RPC for other Workers
+
+`src/worker.ts` exports a `CommunityRpc` `WorkerEntrypoint` beside its fetch and scheduled
+handlers. Another Worker on the account binds to it:
+
+```jsonc
+"services": [{ "binding": "COMMUNITY", "service": "community-website", "entrypoint": "CommunityRpc" }]
+```
+
+It has one read-only method. `getBio(cid)` returns the bio a member wrote on their profile,
+by VATSIM CID, trimmed; null for a CID with no site account, no bio, or a bio of only spaces.
+Nothing else about the member is served. It reads the database on each call, so an edited or
+cleared bio shows on the next. The training app reads it for a student's "Your teacher" panel;
+the bio itself stays the site's.
+
+The contract is `rpc/src/index.ts`, and `src/worker.ts` takes the class's types from it (as
+`$rpc`): `src/worker.test.ts` fails `npm run check` if the class and the contract differ.
+Adding a method is made there in place. A breaking change (renaming, removing or retyping a
+method) goes into a new entrypoint class, `CommunityRpcV2`, beside the old one, so a caller
+never breaks mid-deploy.
+
+**Types for callers** are `rpc/`, a types-only package named `@indy-center/community-website`
+that exports `CommunityRpc` and `CommunityBinding`; type the binding in the caller's `Env` as
+`COMMUNITY: CommunityBinding`. Callers also need `@cloudflare/workers-types` (or `wrangler
+types`) for `Service` and `Rpc`. It isn't on npm yet: until it is, a caller copies
+`rpc/src/index.ts`. To publish it by hand, bump `version` in `rpc/package.json`, then run
+`npm ci && npm run release` in `rpc/` with an npm login that can publish to `@indy-center`.
+CI builds it on every PR, so a broken contract is caught before merge.
 
 ## The profile page
 

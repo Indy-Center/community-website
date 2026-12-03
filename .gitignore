@@ -65,3 +65,6 @@ coverage/
 
 # Drizzle Studio
 .drizzle/
+
+# The CommunityRpc types package's build output (rpc/, README)
+/rpc/dist
