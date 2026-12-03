@@ -249,7 +249,11 @@
 					That's more than {LONG_EVENT_HOURS} hours. Check its start and end times.
 				</Alert>
 			{/if}
-			<BookingProblems problems={data.bookingProblems} dismissAction="?/dismissBookingProblems" />
+			<BookingProblems
+				problems={data.bookingProblems}
+				dismissAction="?/dismissBookingProblems"
+				resyncAction="/events/{data.event.id}/positions?/resyncBookings"
+			/>
 		</div>
 	{/if}
 

@@ -22,7 +22,8 @@ const CHANNELS = [
 	'events-team',
 	'senior-staff-alerts',
 	'controller-feedback',
-	'controller-announcements'
+	'controller-announcements',
+	'bookings-alerts'
 ];
 
 // Roles made here, by name, until the fake restarts

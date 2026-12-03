@@ -127,6 +127,13 @@
 			"when": 1796072583328,
 			"tag": "0017_drop_old_credential_tables",
 			"breakpoints": true
+		},
+		{
+			"idx": 18,
+			"version": "6",
+			"when": 1796268950813,
+			"tag": "0018_event_position_log",
+			"breakpoints": true
 		}
 	]
 }

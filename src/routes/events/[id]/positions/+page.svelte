@@ -16,8 +16,14 @@
 	import ControllerPicker from '$lib/components/events/ControllerPicker.svelte';
 	import { credentialName } from '$lib/credentials';
 	import BookingProblems from '$lib/components/events/BookingProblems.svelte';
+	import EventPositionLog from '$lib/components/events/EventPositionLog.svelte';
+	import IconHistory from '~icons/mdi/history';
+	import IconSync from '~icons/mdi/calendar-sync';
+	import { Alert } from '@indy-center/centerline-svelte';
 
-	let { data } = $props();
+	let { data, form } = $props();
+
+	let resyncing = $state(false);
 
 	const { event, users, artccInformation } = data;
 
@@ -253,6 +259,13 @@
 		const posInfo = getPositionInfo(positionId);
 		return posInfo?.isPrimary || false;
 	};
+
+	// "Indianapolis Tower · Local Control East", as the roster shows it
+	const positionName = (positionId: string) => {
+		const posInfo = getPositionInfo(positionId);
+		if (!posInfo) return positionId;
+		return [posInfo.radioName, posInfo.name].filter(Boolean).join(' · ');
+	};
 </script>
 
 <svelte:head>
@@ -281,6 +294,30 @@
 				icon={event.isRosterPublished ? IconPublish : IconDraft}
 				color={event.isRosterPublished ? 'green' : 'sky'}
 			/>
+			{#if data.canResync}
+				<!-- Books whoever is missing from the booking calendar, and cancels leftovers -->
+				<form
+					method="POST"
+					action="?/resyncBookings"
+					use:enhance={() => {
+						resyncing = true;
+						return async ({ update }) => {
+							await update({ reset: false });
+							resyncing = false;
+						};
+					}}
+				>
+					<button
+						type="submit"
+						disabled={resyncing}
+						title="Make the booking calendar match this roster"
+						class="inline-flex items-center gap-2 rounded-lg bg-slate-700 px-4 py-2.5 text-sm font-medium text-white shadow-lg transition-all hover:bg-slate-600 focus:ring-2 focus:ring-slate-500 focus:ring-offset-2 focus:ring-offset-gray-900 focus:outline-none disabled:opacity-60"
+					>
+						<IconSync class="h-4 w-4" />
+						{resyncing ? 'Resyncing…' : 'Resync Bookings'}
+					</button>
+				</form>
+			{/if}
 			<button
 				onclick={() => modal?.open()}
 				class="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-medium text-white shadow-lg transition-all hover:bg-sky-700 focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 focus:ring-offset-gray-900 focus:outline-none"
@@ -292,12 +329,19 @@
 	</div>
 </div>
 
+{#if form?.resync}
+	<div class="mb-8">
+		<Alert level={form.resync.level} title="Resync bookings">{form.resync.message}</Alert>
+	</div>
+{/if}
+
 {#if data.bookingProblems.length > 0}
 	<div class="mb-8">
 		<!-- The dismiss action lives on the event page, beside the event's other actions -->
 		<BookingProblems
 			problems={data.bookingProblems}
 			dismissAction="/events/{event.id}?/dismissBookingProblems"
+			resyncAction={data.canResync ? '?/resyncBookings' : undefined}
 		/>
 	</div>
 {/if}
@@ -489,6 +533,13 @@
 		{/if}
 	{/key}
 </Panel>
+
+<!-- Position Log Panel -->
+<div class="mt-8">
+	<Panel title="Position Log" icon={IconHistory} mode="dark">
+		<EventPositionLog entries={data.positionLog} {positionName} />
+	</Panel>
+</div>
 
 <!-- Enhanced Add Positions Modal -->
 <Modal title="Add Positions" bind:this={modal}>

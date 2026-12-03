@@ -1,3 +1,4 @@
+import { BookingError, BookingErrorKind, bookingErrorKind } from '$lib/bookingErrors';
 import { readKept, type ReadStore } from '$lib/server/keptReads';
 import type { AtcBooking, BookingType, BookingsClient, NewBooking } from '$lib/types/bookings';
 import { formatBookingTime } from '$lib/utils/bookings';
@@ -14,9 +15,9 @@ import { formatBookingTime } from '$lib/utils/bookings';
  */
 
 /** The booking system said no, and will keep saying no: its reason is fit to show the booker. */
-export class BookingRefusedError extends Error {
-	constructor(message: string) {
-		super(message);
+export class BookingRefusedError extends BookingError {
+	constructor(message: string, kind = BookingErrorKind.BAD_REQUEST, status?: number) {
+		super(kind, message, status);
 		this.name = 'BookingRefusedError';
 	}
 }
@@ -84,19 +85,28 @@ export function createBookingsApi(options: BookingsApiOptions): BookingsClient {
 	/**
 	 * One request to the booking system, returning its `data`. 404 comes back as `null` for the
 	 * caller to decide on; a refusal throws `BookingRefusedError`; anything else (rate limit, bad
-	 * key, outage, timeout) throws a plain Error.
+	 * key, outage, timeout) throws a `BookingError`. Either carries its `BookingErrorKind`.
 	 */
 	async function call(method: string, path: string, body?: unknown): Promise<unknown> {
-		const response = await fetchImpl(`${base}${path}`, {
-			method,
-			headers: {
-				Accept: 'application/json',
-				Authorization: `Bearer ${options.apiKey}`,
-				...(body === undefined ? {} : { 'Content-Type': 'application/json' })
-			},
-			body: body === undefined ? undefined : JSON.stringify(body),
-			signal: AbortSignal.timeout(TIMEOUT_MS)
-		});
+		let response: Response;
+		try {
+			response = await fetchImpl(`${base}${path}`, {
+				method,
+				headers: {
+					Accept: 'application/json',
+					Authorization: `Bearer ${options.apiKey}`,
+					...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+				},
+				body: body === undefined ? undefined : JSON.stringify(body),
+				signal: AbortSignal.timeout(TIMEOUT_MS)
+			});
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			throw new BookingError(
+				BookingErrorKind.UNREACHABLE,
+				`The booking system couldn't be reached: ${reason}`
+			);
+		}
 		if (response.status === 204) return null;
 
 		const json = (await response.json().catch(() => null)) as Wire | null;
@@ -104,11 +114,16 @@ export function createBookingsApi(options: BookingsApiOptions): BookingsClient {
 
 		const message = describe(response.status, json);
 		if (response.status === 404) return null;
+		const kind = bookingErrorKind(response.status, message);
 		// Our key, their limits or their outage: not the request's fault
 		if ([401, 403, 408, 429].includes(response.status) || response.status >= 500 || response.ok) {
-			throw new Error(`The booking system answered ${response.status}: ${message}`);
+			throw new BookingError(
+				kind,
+				`The booking system answered ${response.status}: ${message}`,
+				response.status
+			);
 		}
-		throw new BookingRefusedError(message);
+		throw new BookingRefusedError(message, kind, response.status);
 	}
 
 	// After a write the kept list is stale; the next read asks again
@@ -145,7 +160,13 @@ export function createBookingsApi(options: BookingsApiOptions): BookingsClient {
 			};
 			const found = await call('PUT', external(externalId), patch);
 			await written();
-			if (found === null) throw new BookingRefusedError('That booking no longer exists');
+			if (found === null) {
+				throw new BookingRefusedError(
+					'That booking no longer exists',
+					BookingErrorKind.NOT_FOUND,
+					404
+				);
+			}
 		},
 
 		// A booking that is already gone counts as cancelled
