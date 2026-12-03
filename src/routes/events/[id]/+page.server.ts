@@ -21,8 +21,16 @@ import {
 	clearBookingProblems,
 	readBookingProblems,
 	syncAssignment,
-	syncEvent
+	syncEvent,
+	type BookingAlerts
 } from '$lib/server/eventBookings';
+import { clearPositionLog, logPositionChange } from '$lib/server/eventPositionLog';
+
+// Where a failed booking is reported: the tech team's bookings-alerts channel, through Larry
+const alertsFor = (platform: App.Platform | undefined, url: URL): BookingAlerts => ({
+	larry: platform?.env.LARRY,
+	origin: url.origin
+});
 import {
 	briefingDraft,
 	refreshBriefing,
@@ -163,7 +171,7 @@ export const actions = {
 		return { form, briefing: { sent: true, missed: result.missed } };
 	},
 
-	delete: async ({ locals, params, platform }) => {
+	delete: async ({ locals, params, platform, url }) => {
 		if (!canManageEvents(locals.roles)) {
 			return redirect(302, '/');
 		}
@@ -172,10 +180,11 @@ export const actions = {
 		const doomed = await locals.db.query.eventsTable.findFirst({
 			where: eq(eventsTable.id, params.id)
 		});
-		if (doomed) await cancelEvent(locals.bookings, locals.db, doomed);
+		if (doomed) await cancelEvent(locals.bookings, locals.db, doomed, alertsFor(platform, url));
 		// The briefing post stays in Discord; the event's role goes
 		await removeEventRole(platform?.env.LARRY, locals.db, params.id);
 		await clearBookingProblems(locals.db, params.id);
+		await clearPositionLog(locals.db, params.id);
 
 		await locals.db.delete(eventsTable).where(eq(eventsTable.id, params.id));
 
@@ -191,7 +200,7 @@ export const actions = {
 		return { success: true };
 	},
 
-	togglePublish: async ({ locals, params }) => {
+	togglePublish: async ({ locals, params, platform, url }) => {
 		if (!canManageEvents(locals.roles)) {
 			return redirect(302, '/');
 		}
@@ -222,7 +231,9 @@ export const actions = {
 		const after = await locals.db.query.eventsTable.findFirst({
 			where: eq(eventsTable.id, params.id)
 		});
-		if (before && after) await syncEvent(locals.bookings, locals.db, before, after);
+		if (before && after) {
+			await syncEvent(locals.bookings, locals.db, before, after, alertsFor(platform, url));
+		}
 
 		return redirect(302, `/events/${params.id}`);
 	},
@@ -274,12 +285,22 @@ export const actions = {
 				)
 			);
 
+		const change = { previousUserId: previous?.userId, userId: locals.session.userId };
+		await logPositionChange(locals.db, params.id, form.data.position, {
+			...change,
+			byUserId: locals.session.userId
+		});
+
 		// An open roster books people as they sign up
 		if (event) {
-			await syncAssignment(locals.bookings, locals.db, event, form.data.position, {
-				previousUserId: previous?.userId,
-				userId: locals.session.userId
-			});
+			await syncAssignment(
+				locals.bookings,
+				locals.db,
+				event,
+				form.data.position,
+				change,
+				alertsFor(platform, url)
+			);
 		}
 
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);
@@ -323,11 +344,21 @@ export const actions = {
 				)
 			);
 
+		const change = { previousUserId: previous?.userId, userId: null };
+		await logPositionChange(locals.db, params.id, form.data.position, {
+			...change,
+			byUserId: locals.session.userId
+		});
+
 		if (event) {
-			await syncAssignment(locals.bookings, locals.db, event, form.data.position, {
-				previousUserId: previous?.userId,
-				userId: null
-			});
+			await syncAssignment(
+				locals.bookings,
+				locals.db,
+				event,
+				form.data.position,
+				change,
+				alertsFor(platform, url)
+			);
 		}
 
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);

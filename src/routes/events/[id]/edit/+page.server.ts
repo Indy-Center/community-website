@@ -83,7 +83,10 @@ export const actions = {
 
 		// New hours, or a roster type change, move the controllers' bookings with them
 		if (before && savedEvent) {
-			await syncEvent(locals.bookings, locals.db, before, savedEvent);
+			await syncEvent(locals.bookings, locals.db, before, savedEvent, {
+				larry: platform?.env.LARRY,
+				origin: url.origin
+			});
 		}
 		// A posted briefing names the event and its start
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);

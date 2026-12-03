@@ -35,6 +35,8 @@ export function fakeLarry(
 ) {
 	const roleSyncs: RolesSync[] = [];
 	const sent: ChannelSend[] = [];
+	// Messages queued with enqueue, which never gives an ID back
+	const queued: ChannelSend[] = [];
 	const edited: (ChannelEdit & { queued: boolean })[] = [];
 	const deleted: (MessageRef & { queued: boolean })[] = [];
 	const deletedRoles: string[][] = [];
@@ -48,6 +50,7 @@ export function fakeLarry(
 		unlinked,
 		roleSyncs,
 		sent,
+		queued,
 		edited,
 		deleted,
 		deletedRoles,
@@ -101,6 +104,10 @@ export function fakeLarry(
 			if (opts.postError) throw opts.postError;
 			sent.push(message);
 			return { channelId: 'channel-1', messageId: `message-${sent.length}` };
+		},
+		enqueue: async (message: ChannelSend) => {
+			if (opts.postError) throw opts.postError;
+			queued.push(message);
 		},
 		editMessage: async (edit: ChannelEdit) => {
 			if (opts.postError) throw opts.postError;

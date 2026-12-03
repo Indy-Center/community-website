@@ -25,7 +25,11 @@ export async function fetchControllers(
 
 export async function fetchArtccInformation(facilityId: string = FACILITY_ID) {
 	const url = `${VNAS_ARTCC_BASE_URL}/${facilityId}`;
-	const response = await fetch(url).then((res) => res.json<VnasArtccResponse>());
+	const response = await fetch(url);
+	// vNAS answers an outage with an HTML error page (504, 524), which isn't JSON
+	if (!response.ok) {
+		throw new Error(`vNAS ARTCC data for ${facilityId} failed: HTTP ${response.status}`);
+	}
 
-	return response;
+	return response.json<VnasArtccResponse>();
 }

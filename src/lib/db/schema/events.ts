@@ -3,6 +3,8 @@ import { sqliteTable, index } from 'drizzle-orm/sqlite-core';
 import { text } from 'drizzle-orm/sqlite-core';
 import { integer } from 'drizzle-orm/sqlite-core';
 import { usersTable } from './users';
+// Relative, not $lib: drizzle-kit loads this file without SvelteKit's aliases
+import { BookingErrorKind } from '../../bookingErrors';
 
 export type Event = typeof eventsTable.$inferSelect;
 
@@ -72,12 +74,47 @@ export const eventBookingProblemsTable = sqliteTable(
 		callsign: text('callsign'),
 		cid: text('cid').notNull(),
 		action: text('action', { enum: ['book', 'cancel', 'move'] }).notNull(),
+		// Which kind of failure it was (BookingErrorKind); 'unknown' for problems kept before kinds
+		kind: text('kind').$type<BookingErrorKind>().notNull().default(BookingErrorKind.UNKNOWN),
 		// What went wrong, as the booking system (or the site) put it
 		message: text('message').notNull(),
 		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()
 	},
 	(table) => [index('event_booking_problems_event_id_idx').on(table.eventId)]
 );
+
+export type EventPositionLogEntry = typeof eventPositionLogTable.$inferSelect;
+
+// Who took or gave up each roster position, and when: a controller signing up or withdrawing
+// themselves, or a manager assigning or removing them (`byUserId` says which). Kept for the
+// event's managers, and removed with the event.
+export const eventPositionLogTable = sqliteTable(
+	'event_position_log',
+	{
+		id: text('id').primaryKey(),
+		eventId: text('event_id').notNull(),
+		positionId: text('position_id').notNull(),
+		// The controller who took or left the position
+		userId: text('user_id').notNull(),
+		action: text('action', { enum: ['selected', 'deselected'] }).notNull(),
+		// Who made the change: the controller themselves, or a manager
+		byUserId: text('by_user_id'),
+		// Milliseconds, so a swap's two entries (and quick changes) keep their order
+		createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+	},
+	(table) => [index('event_position_log_event_id_idx').on(table.eventId)]
+);
+
+export const eventPositionLogRelations = relations(eventPositionLogTable, ({ one }) => ({
+	user: one(usersTable, {
+		fields: [eventPositionLogTable.userId],
+		references: [usersTable.id]
+	}),
+	by: one(usersTable, {
+		fields: [eventPositionLogTable.byUserId],
+		references: [usersTable.id]
+	})
+}));
 
 export const eventRelations = relations(eventsTable, ({ many }) => ({
 	positions: many(eventPositionsTable),

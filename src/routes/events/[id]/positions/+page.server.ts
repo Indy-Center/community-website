@@ -8,8 +8,23 @@ import { zod4 } from 'sveltekit-superforms/adapters';
 import { z } from 'zod';
 import { readAvailableCredentials } from '$lib/server/roster';
 import { memberNameColumns, memberPickerColumns } from '$lib/members';
-import { readBookingProblems, syncAssignment, syncEvent } from '$lib/server/eventBookings';
+import {
+	readBookingProblems,
+	resyncEvent,
+	syncAssignment,
+	syncEvent,
+	type BookingAlerts,
+	type ResyncSummary
+} from '$lib/server/eventBookings';
 import { refreshBriefing } from '$lib/server/eventBriefing';
+import { logPositionChange, readPositionLog } from '$lib/server/eventPositionLog';
+import { logger } from '$lib/server/logger';
+
+// Where a failed booking is reported: the tech team's bookings-alerts channel, through Larry
+const alertsFor = (platform: App.Platform | undefined, url: URL): BookingAlerts => ({
+	larry: platform?.env.LARRY,
+	origin: url.origin
+});
 
 export const load = async ({ locals, params, depends }) => {
 	if (!canManageEvents(locals.roles)) {
@@ -41,10 +56,11 @@ export const load = async ({ locals, params, depends }) => {
 		orderBy: (users, { asc }) => [asc(users.firstName), asc(users.lastName)]
 	});
 
-	const [artccInformation, credentials, bookingProblems] = await Promise.all([
+	const [artccInformation, credentials, bookingProblems, positionLog] = await Promise.all([
 		fetchArtccInformation(),
 		readAvailableCredentials(locals.db),
-		readBookingProblems(locals.db, params.id)
+		readBookingProblems(locals.db, params.id),
+		readPositionLog(locals.db, params.id)
 	]);
 
 	return {
@@ -52,9 +68,31 @@ export const load = async ({ locals, params, depends }) => {
 		users,
 		credentials,
 		artccInformation,
-		bookingProblems
+		bookingProblems,
+		positionLog,
+		// Resync needs the booking system
+		canResync: !!locals.bookings
 	};
 };
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// What the manager is told after a resync
+function resyncMessage(done: ResyncSummary): { level: 'success' | 'caution'; message: string } {
+	const changes = [
+		done.booked && `booked ${plural(done.booked, 'controller')}`,
+		done.moved && `moved ${plural(done.moved, 'booking')} to the event's hours`,
+		done.cancelled && `cancelled ${plural(done.cancelled, 'leftover booking')}`
+	].filter(Boolean);
+	const did = changes.length > 0 ? `Resynced: ${changes.join(', ')}. ` : '';
+	if (done.failed > 0) {
+		return {
+			level: 'caution',
+			message: `${did}${plural(done.failed, 'booking')} still failed, listed on this page. The tech team was alerted.`
+		};
+	}
+	return { level: 'success', message: did.trim() || 'Everything was already on the calendar.' };
+}
 
 const updateAssignmentSchema = z.object({
 	positionId: z.string().min(1),
@@ -105,12 +143,22 @@ export const actions = {
 				)
 			);
 
+		const change = { previousUserId: previous?.userId, userId: form.data.userId || null };
+		await logPositionChange(locals.db, params.id, form.data.positionId, {
+			...change,
+			byUserId: locals.session?.userId ?? null
+		});
+
 		// Once the roster is out, changes to it follow onto the booking calendar
 		if (event) {
-			await syncAssignment(locals.bookings, locals.db, event, form.data.positionId, {
-				previousUserId: previous?.userId,
-				userId: form.data.userId || null
-			});
+			await syncAssignment(
+				locals.bookings,
+				locals.db,
+				event,
+				form.data.positionId,
+				change,
+				alertsFor(platform, url)
+			);
 		}
 
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);
@@ -191,11 +239,21 @@ export const actions = {
 				)
 			);
 
+		const change = { previousUserId: previous?.userId, userId: null };
+		await logPositionChange(locals.db, params.id, form.data.position, {
+			...change,
+			byUserId: locals.session?.userId ?? null
+		});
+
 		if (event) {
-			await syncAssignment(locals.bookings, locals.db, event, form.data.position, {
-				previousUserId: previous?.userId,
-				userId: null
-			});
+			await syncAssignment(
+				locals.bookings,
+				locals.db,
+				event,
+				form.data.position,
+				change,
+				alertsFor(platform, url)
+			);
 		}
 
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);
@@ -203,7 +261,43 @@ export const actions = {
 		return { success: true };
 	},
 
-	toggleRosterPublished: async ({ locals, params }) => {
+	// Puts the booking calendar right for this event, after a failure's cause is fixed
+	resyncBookings: async ({ locals, params, platform, url }) => {
+		if (!canManageEvents(locals.roles)) {
+			return redirect(302, '/');
+		}
+
+		const event = await locals.db.query.eventsTable.findFirst({
+			where: eq(eventsTable.id, params.id)
+		});
+		if (!event)
+			return fail(404, { resync: { level: 'danger' as const, message: 'Event not found' } });
+		if (!locals.bookings) {
+			return fail(503, {
+				resync: {
+					level: 'danger' as const,
+					message: 'The booking system is not set up on this site.'
+				}
+			});
+		}
+
+		try {
+			const done = await resyncEvent(locals.bookings, locals.db, event, alertsFor(platform, url));
+			logger.info(`User ${locals.user?.id} resynced the bookings of event ${params.id}`, done);
+			return { resync: resyncMessage(done) };
+		} catch (error) {
+			logger.error(`Could not resync the bookings of event ${params.id}`, { error });
+			const reason = error instanceof Error ? error.message : String(error);
+			return fail(502, {
+				resync: {
+					level: 'danger' as const,
+					message: `Couldn't read the booking calendar, so nothing changed: ${reason}`
+				}
+			});
+		}
+	},
+
+	toggleRosterPublished: async ({ locals, params, platform, url }) => {
 		if (!canManageEvents(locals.roles)) {
 			return redirect(302, '/');
 		}
@@ -228,7 +322,7 @@ export const actions = {
 		const after = await locals.db.query.eventsTable.findFirst({
 			where: eq(eventsTable.id, params.id)
 		});
-		if (after) await syncEvent(locals.bookings, locals.db, event, after);
+		if (after) await syncEvent(locals.bookings, locals.db, event, after, alertsFor(platform, url));
 
 		return { success: true };
 	}

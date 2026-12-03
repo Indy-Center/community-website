@@ -7,34 +7,46 @@ import { seedMember, testDb } from '$lib/testing/db';
 import type { BookingsClient } from '$lib/types/bookings';
 import { eventIdOf } from '$lib/utils/bookings';
 import { BookingRefusedError } from '$lib/server/bookingsApi';
+import { BookingError, BookingErrorKind } from '$lib/bookingErrors';
+import { LarryChannel } from '$lib/server/larry';
+import { fakeLarry } from '$lib/testing/larry';
+import { formatBookingTime } from '$lib/utils/bookings';
+import type { AtcBooking } from '$lib/types/bookings';
 import {
 	cancelEvent,
 	clearBookingProblems,
 	eventBookingId,
 	holdsBookings,
 	readBookingProblems,
+	resyncEvent,
 	syncAssignment,
 	syncEvent
 } from './eventBookings';
 
+const vnas = vi.hoisted(() => ({ down: false, calls: 0 }));
+
 vi.mock('$lib/server/vatsim/vnasDataClient', () => ({
-	fetchArtccInformation: async () => ({
-		facility: {
-			id: 'ZID',
-			positions: [],
-			childFacilities: [
-				{
-					id: 'IND',
-					childFacilities: [],
-					positions: [
-						{ id: 'pos-twr', callsign: 'IND_TWR' },
-						{ id: 'pos-gnd', callsign: 'IND_GND' },
-						{ id: 'pos-tmu', callsign: 'ZID_TMU' }
-					]
-				}
-			]
-		}
-	})
+	fetchArtccInformation: async () => {
+		vnas.calls += 1;
+		if (vnas.down) throw new Error('vNAS ARTCC data for ZID failed: HTTP 504');
+		return {
+			facility: {
+				id: 'ZID',
+				positions: [],
+				childFacilities: [
+					{
+						id: 'IND',
+						childFacilities: [],
+						positions: [
+							{ id: 'pos-twr', callsign: 'IND_TWR' },
+							{ id: 'pos-gnd', callsign: 'IND_GND' },
+							{ id: 'pos-tmu', callsign: 'ZID_TMU' }
+						]
+					}
+				]
+			}
+		};
+	}
 }));
 
 const HOUR = 3600000;
@@ -45,6 +57,8 @@ const stubClient = () => stubBookingsClient() satisfies BookingsClient;
 let db: Database;
 
 beforeEach(async () => {
+	vnas.down = false;
+	vnas.calls = 0;
 	db = await testDb();
 	await seedMember(db, {
 		cid: '1000001',
@@ -375,5 +389,191 @@ describe('cancelEvent', () => {
 		await cancelEvent(client, db, event);
 
 		expect(client.cancelBooking).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('failure kinds and alerts', () => {
+	const alertsWith = (larry = fakeLarry()) => ({
+		larry,
+		alerts: { larry: larry as never, origin: 'https://site.example.test' }
+	});
+
+	it('keeps the kind of a booking system refusal, and alerts bookings-alerts once', async () => {
+		const client = stubClient();
+		client.createBooking.mockRejectedValue(
+			new BookingError(
+				BookingErrorKind.OVERLAP,
+				'Booking overlaps with existing booking for this callsign',
+				400
+			)
+		);
+		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
+		const { larry, alerts } = alertsWith();
+
+		await syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' }, alerts);
+
+		expect(await readBookingProblems(db, EVENT_ID)).toMatchObject([
+			{ callsign: 'IND_TWR', kind: BookingErrorKind.OVERLAP }
+		]);
+		expect(larry.queued).toHaveLength(1);
+		const [message] = larry.queued;
+		expect(message.channel).toBe(LarryChannel.BOOKINGS_ALERTS);
+		expect(message.embeds?.[0].title).toBe('❌ Event booking failed: IND_TWR');
+		const field = message.embeds?.[0].fields?.[0];
+		expect(field?.name).toBe('IND_TWR · NOT booked');
+		expect(field?.value).toContain('Jane Doe (1000001)');
+		expect(field?.value).toContain('Overlaps another booking (400)');
+		expect(message.buttons?.[0].url).toBe(`https://site.example.test/events/${EVENT_ID}/positions`);
+		expect(message.allowedMentions).toEqual({ parse: [] });
+	});
+
+	it('names a vNAS outage as position data, and reads vNAS once for a whole roster', async () => {
+		vnas.down = true;
+		const client = stubClient();
+		const before = await makeEvent(
+			{ rosterType: 'assigned', isRosterPublished: false },
+			{ 'pos-twr': 'user-jane', 'pos-gnd': 'user-alex' }
+		);
+		const { larry, alerts } = alertsWith();
+
+		await syncEvent(client, db, before, { ...before, isRosterPublished: true }, alerts);
+
+		expect(client.createBooking).not.toHaveBeenCalled();
+		expect(vnas.calls).toBe(1);
+		const problems = await readBookingProblems(db, EVENT_ID);
+		expect(problems.map((p) => p.kind)).toEqual([
+			BookingErrorKind.POSITION_DATA,
+			BookingErrorKind.POSITION_DATA
+		]);
+		expect(larry.queued).toHaveLength(1);
+		expect(larry.queued[0].embeds?.[0].title).toBe('❌ 2 event bookings failed');
+	});
+
+	it('names a position vNAS has no callsign for', async () => {
+		const event = await makeEvent({}, { 'pos-gone': 'user-jane' });
+
+		await syncAssignment(stubClient(), db, event, 'pos-gone', { userId: 'user-jane' });
+
+		expect(await readBookingProblems(db, EVENT_ID)).toMatchObject([
+			{ kind: BookingErrorKind.NO_CALLSIGN }
+		]);
+	});
+
+	it('sends no alert when everything books', async () => {
+		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
+		const { larry, alerts } = alertsWith();
+
+		await syncAssignment(stubClient(), db, event, 'pos-twr', { userId: 'user-jane' }, alerts);
+
+		expect(larry.queued).toEqual([]);
+	});
+
+	it("doesn't fail the roster change when Larry won't take the alert", async () => {
+		const client = stubClient();
+		client.createBooking.mockRejectedValue(new Error('booking system down'));
+		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
+		const { alerts } = alertsWith(fakeLarry({ postError: new Error('unknown channel') }));
+
+		await expect(
+			syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' }, alerts)
+		).resolves.toBeUndefined();
+	});
+});
+
+describe('resyncEvent', () => {
+	const onCalendar = async (
+		event: Event,
+		positionId: string,
+		cid: string,
+		overrides: Partial<AtcBooking> = {}
+	): Promise<AtcBooking> => ({
+		id: Math.floor(Math.random() * 1e6),
+		externalId: await eventBookingId(event.id, positionId, cid),
+		cid: Number(cid),
+		callsign: positionId === 'pos-twr' ? 'IND_TWR' : 'IND_GND',
+		type: 'event',
+		start: formatBookingTime(event.startTime),
+		end: formatBookingTime(event.endTime),
+		...overrides
+	});
+
+	it('books only the controllers missing from the calendar', async () => {
+		const event = await makeEvent({}, { 'pos-twr': 'user-jane', 'pos-gnd': 'user-alex' });
+		const client = stubBookingsClient({ listed: [await onCalendar(event, 'pos-twr', '1000001')] });
+
+		const done = await resyncEvent(client, db, event);
+
+		expect(client.createBooking).toHaveBeenCalledOnce();
+		expect(client.createBooking).toHaveBeenCalledWith(
+			expect.objectContaining({ cid: 1000002, callsign: 'IND_GND' })
+		);
+		expect(done).toEqual({ booked: 1, moved: 0, cancelled: 0, failed: 0, unchanged: 1 });
+	});
+
+	it("moves bookings whose hours aren't the event's, and cancels ones nobody holds", async () => {
+		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
+		const stale = await onCalendar(event, 'pos-gnd', '1000002');
+		const client = stubBookingsClient({
+			listed: [
+				await onCalendar(event, 'pos-twr', '1000001', { end: '2000-01-01 00:00:00' }),
+				stale,
+				// Someone else's booking, on another event or none, is left alone
+				{ ...stale, id: 9, externalId: 'personal-booking' }
+			]
+		});
+
+		const done = await resyncEvent(client, db, event);
+
+		expect(client.updateBooking).toHaveBeenCalledOnce();
+		expect(client.cancelBooking).toHaveBeenCalledWith({ externalId: stale.externalId });
+		expect(client.cancelBooking).toHaveBeenCalledOnce();
+		expect(done).toMatchObject({ moved: 1, cancelled: 1, booked: 0 });
+	});
+
+	it("cancels the event's bookings when its roster isn't out", async () => {
+		const event = await makeEvent(
+			{ isRosterPublished: false, rosterType: 'assigned' },
+			{ 'pos-twr': 'user-jane' }
+		);
+		const client = stubBookingsClient({ listed: [await onCalendar(event, 'pos-twr', '1000001')] });
+
+		const done = await resyncEvent(client, db, event);
+
+		expect(client.createBooking).not.toHaveBeenCalled();
+		expect(done).toMatchObject({ cancelled: 1 });
+	});
+
+	it('replaces old problems with what still fails, and alerts it', async () => {
+		const client = stubClient();
+		client.createBooking.mockRejectedValueOnce(new Error('booking system down'));
+		const event = await makeEvent({}, { 'pos-twr': 'user-jane', 'pos-gnd': 'user-alex' });
+		await syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' });
+		expect(await readBookingProblems(db, EVENT_ID)).toHaveLength(1);
+
+		client.createBooking.mockReset();
+		// The stub's mock takes no arguments; this one reads the booking it is given
+		client.createBooking.mockImplementation((async (booking: { callsign: string }) => {
+			if (booking.callsign === 'IND_GND') {
+				throw new BookingError(BookingErrorKind.UNAUTHORIZED, 'Invalid or missing API key', 401);
+			}
+		}) as never);
+		const larry = fakeLarry();
+
+		const done = await resyncEvent(client, db, event, { larry: larry as never, origin: 'x' });
+
+		expect(done).toMatchObject({ booked: 1, failed: 1 });
+		expect(await readBookingProblems(db, EVENT_ID)).toMatchObject([
+			{ callsign: 'IND_GND', kind: BookingErrorKind.UNAUTHORIZED }
+		]);
+		expect(larry.queued).toHaveLength(1);
+	});
+
+	it("throws, changing nothing, when the calendar can't be read", async () => {
+		const client = stubClient();
+		client.listOrgBookings.mockRejectedValue(new Error('booking system down'));
+		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
+
+		await expect(resyncEvent(client, db, event)).rejects.toThrow('booking system down');
+		expect(client.createBooking).not.toHaveBeenCalled();
 	});
 });

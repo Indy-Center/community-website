@@ -1,35 +1,44 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { Alert, Button, CopyButton } from '@indy-center/centerline-svelte';
+	import { BOOKING_ERROR_LABELS, BookingErrorKind } from '$lib/bookingErrors';
 	import type { EventBookingProblem } from '$lib/db/schema/events';
 
 	type Props = {
 		problems: Pick<
 			EventBookingProblem,
-			'id' | 'positionId' | 'callsign' | 'cid' | 'action' | 'message' | 'createdAt'
+			'id' | 'positionId' | 'callsign' | 'cid' | 'action' | 'kind' | 'message' | 'createdAt'
 		>[];
 		/** The form action that dismisses them, e.g. `/events/<id>?/dismissBookingProblems`. */
 		dismissAction: string;
+		/** The form action that resyncs the event's bookings, when the booking system is set up. */
+		resyncAction?: string;
 	};
 
-	let { problems, dismissAction }: Props = $props();
+	let { problems, dismissAction, resyncAction }: Props = $props();
 
-	const DOING = { book: 'Booking', cancel: 'Cancelling', move: 'Moving' } as const;
+	const FAILED = { book: 'NOT booked', cancel: 'NOT cancelled', move: 'NOT moved' } as const;
+
+	const label = (problem: Props['problems'][number]) =>
+		BOOKING_ERROR_LABELS[problem.kind] ?? BOOKING_ERROR_LABELS[BookingErrorKind.UNKNOWN];
 
 	const line = (problem: Props['problems'][number]) =>
-		`${DOING[problem.action]} ${problem.callsign ?? problem.positionId} for CID ${problem.cid}: ${problem.message}`;
+		`${problem.callsign ?? problem.positionId} for CID ${problem.cid} ${FAILED[problem.action]}: ${label(problem)}: ${problem.message}`;
 
 	// What to paste to the tech team: every error, with when it happened
 	const report = $derived(
 		problems.map((problem) => `${problem.createdAt.toISOString()} ${line(problem)}`).join('\n')
 	);
+
+	let resyncing = $state(false);
 </script>
 
 {#if problems.length > 0}
-	<Alert level="danger" title="Some positions couldn't be updated on the booking calendar">
+	<Alert level="danger" title="Booking failed for some positions">
 		<p>
-			The roster is saved, but the booking system didn't take these changes. Contact the tech team
-			and send them the errors below.
+			The roster is saved, but the booking system didn't take these changes, so these controllers'
+			bookings are wrong. The tech team has been alerted in Discord. Once the cause is fixed, resync
+			the bookings.
 		</p>
 		<ul class="my-2 list-disc pl-5">
 			{#each problems as problem (problem.id)}
@@ -37,6 +46,23 @@
 			{/each}
 		</ul>
 		<div class="flex flex-wrap gap-2">
+			{#if resyncAction}
+				<form
+					method="POST"
+					action={resyncAction}
+					use:enhance={() => {
+						resyncing = true;
+						return async ({ update }) => {
+							await update();
+							resyncing = false;
+						};
+					}}
+				>
+					<Button type="submit" size="sm" disabled={resyncing}>
+						{resyncing ? 'Resyncing…' : 'Resync bookings'}
+					</Button>
+				</form>
+			{/if}
 			<CopyButton text={report} label="errors" />
 			<form method="POST" action={dismissAction} use:enhance>
 				<Button type="submit" variant="secondary" size="sm">Dismiss</Button>
