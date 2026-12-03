@@ -590,6 +590,9 @@ row of the roster copy or hidden last name.
 
 The roster refresh is tested through the cron job with a fake `{ getRoster }`
 in place of the `TRAINING` binding (`src/lib/server/triggers/processRoster.test.ts`).
+The `CommunityRpc` entrypoint only delegates, so its behaviour is tested in the function it
+calls (`src/lib/server/memberBio.test.ts`); `src/worker.test.ts` is a type check, run by
+`npm run check`, that the class matches its contract in `rpc/`.
 A migration that moves data is tested by building the database from the
 migrations before it (`testDbBefore()`), inserting rows in the old shape, then
 applying the rest.

@@ -49,7 +49,7 @@ export default {
  * The read-only RPC other Workers bind to (`entrypoint: "CommunityRpc"`); the training app
  * reads a teacher's bio here. A thin delegate: each method hands the database to a tested
  * function. Its contract is `rpc/src/index.ts`, and `src/worker.test.ts` fails the type check
- * if this class and it differ. A breaking change goes in a new class, `CommunityRpcV2`.
+ * if this class and it differ; how to change it is there too.
  */
 export class CommunityRpc extends WorkerEntrypoint<Cloudflare.Env> implements Contract {
 	getBio(cid: string): Promise<string | null> {
