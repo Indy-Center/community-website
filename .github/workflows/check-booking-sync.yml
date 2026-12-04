@@ -67,13 +67,30 @@ jobs:
             fi
           }
 
+          # jq helpers: `cids` takes the CIDs from an answer, whether its data is a list or a list
+          # wrapped in an object, and wherever each entry keeps its CID; `shape` describes an answer
+          # by key names and types only, never values, for the log when it isn't what's expected
+          lib='
+            def entries: .data // . | if type == "array" then .
+              elif type == "object" then ([.[] | select(type == "array")] | first // [])
+              else [] end;
+            def cids: [entries[] | (if type == "object" then (.cid // .user.cid // .controller.cid // .member.cid) else . end) | tonumber?];
+            def shape: if type == "object" and length > 20 then "{object with \(length) keys}"
+              elif type == "object" then "{" + ([to_entries[] | "\(.key): \(.value | shape)"] | join(", ")) + "}"
+              elif type == "array" then (if length == 0 then "[]" else "[\(.[0] | shape) x\(length)]" end)
+              else type end;'
+
           get members.json "$base/org/members"
+          echo "The booking system's roster answer looks like: $(jq -r "$lib shape" members.json)"
+          # The bookings page reads this; an answer it can't parse shows as no bookings, not an error
+          get bookings.json "$base/org/bookings"
+          echo "Our bookings answer looks like: $(jq -r "$lib shape" bookings.json)"
 
           {
             echo "### Booking sync check"
             echo
-            jq -rn --slurpfile ours roster.json --slurpfile theirs members.json '
-              ($ours[0] | map(.cid)) as $o | ($theirs[0].data // [] | map(.cid | tonumber)) as $t
+            jq -rn --slurpfile ours roster.json --slurpfile theirs members.json "$lib"'
+              ($ours[0] | map(.cid)) as $o | ($theirs[0] | cids) as $t
               | "| Roster | Count |", "| --- | --- |",
                 "| Our roster copy | \($o | length) |",
                 "| The booking system'"'"'s roster | \($t | length) |",
@@ -90,11 +107,12 @@ jobs:
               return
             fi
             get endorsements.json "$base/org/restrictions/$3/endorsements"
+            echo "The $1 endorsements answer looks like: $(jq -r "$lib shape" endorsements.json)"
             jq -rn --arg label "$1" --arg code "$2" --arg id "$3" \
-              --slurpfile ours roster.json --slurpfile theirs members.json --slurpfile e endorsements.json '
+              --slurpfile ours roster.json --slurpfile theirs members.json --slurpfile e endorsements.json "$lib"'
               ($ours[0] | map(select(.endorsements | index($code)) | .cid) | unique) as $h
-              | ($e[0].data // [] | map(.cid | tonumber)) as $g
-              | ($theirs[0].data // [] | map(.cid | tonumber)) as $t
+              | ($e[0] | cids) as $g
+              | ($theirs[0] | cids) as $t
               | "| \($label) (restriction \($id)) | Count |", "| --- | --- |",
                 "| Hold `\($code)` on our roster | \($h | length) |",
                 "| Endorsed on the booking system | \($g | length) |",
