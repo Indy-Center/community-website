@@ -108,8 +108,8 @@ describe('/events/[id]', () => {
 		expect((await visit()).briefing).toBeNull();
 
 		const { briefing } = await visit(['events:manage']);
-		expect(briefing).toMatchObject({ sent: false, text: '', briefUrl: '' });
-		// The ping, title, start and roster are counted before anything is typed
+		expect(briefing).toMatchObject({ sent: false, draft: false, text: '', briefUrl: '' });
+		// The title, start and roster are counted before anything is typed
 		expect(briefing?.fixedLength).toBeGreaterThan(100);
 	});
 
@@ -118,7 +118,6 @@ describe('/events/[id]', () => {
 			eventId: EVENT_ID,
 			text: 'Expect heavy arrivals.',
 			briefUrl: 'https://example.test/brief.pdf',
-			roleId: '900000000000000001',
 			messageIds: ['message-1'],
 			sentAt: new Date(),
 			updatedAt: new Date()
@@ -128,6 +127,24 @@ describe('/events/[id]', () => {
 			sent: true,
 			text: 'Expect heavy arrivals.',
 			briefUrl: 'https://example.test/brief.pdf'
+		});
+	});
+
+	it('starts from a saved draft that has not been posted', async () => {
+		await db.insert(eventBriefingsTable).values({
+			eventId: EVENT_ID,
+			text: 'Still writing this.',
+			briefUrl: null,
+			messageIds: [],
+			sentAt: null,
+			updatedAt: new Date()
+		});
+
+		expect((await visit(['events:manage'])).briefing).toMatchObject({
+			sent: false,
+			draft: true,
+			text: 'Still writing this.',
+			briefUrl: ''
 		});
 	});
 

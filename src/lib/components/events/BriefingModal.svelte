@@ -5,24 +5,36 @@
 	import { briefingLength, DISCORD_LIMIT } from '$lib/utils/briefing';
 
 	type Props = {
-		/** The event page's briefing data: what was last sent, and the post's length before typing. */
-		briefing: { sent: boolean; text: string; briefUrl: string; fixedLength: number };
+		/**
+		 * The event page's briefing data: what was last sent or saved as a draft, and the post's
+		 * length before typing.
+		 */
+		briefing: {
+			sent: boolean;
+			draft: boolean;
+			text: string;
+			briefUrl: string;
+			fixedLength: number;
+		};
 		open: boolean;
 	};
 
 	let { briefing, open = $bindable(false) }: Props = $props();
 
-	// What was sent last, to edit; a fresh briefing otherwise
+	// What was sent or drafted last, to edit; a fresh briefing otherwise
 	let text = $state(briefing.text);
 	let briefUrl = $state(briefing.briefUrl);
-	let busy = $state(false);
+	// Which button is working: saving the draft, or sending
+	let busy = $state<'draft' | 'send' | null>(null);
 	let error = $state<string>();
 	let urlError = $state<string>();
 	// Who the ping couldn't reach, once it's sent; null until then
 	let missed = $state<string[] | null>(null);
 	let sentNew = $state(false);
+	let drafted = $state(false);
 
-	// The role ping, title, start time and roster are counted already: the briefing gets the rest
+	// The title, start time and roster (each controller at their longest mention) are counted
+	// already: the briefing gets the rest
 	const left = $derived(DISCORD_LIMIT - briefingLength(briefing.fixedLength, text));
 	const countText = $derived(
 		left >= 0
@@ -32,24 +44,30 @@
 	// Said to screen readers only near the limit, so typing isn't read out key by key
 	const announced = $derived(left <= 100 ? countText : '');
 
-	const submit: SubmitFunction = () => {
-		busy = true;
+	const submit: SubmitFunction = ({ action }) => {
+		const saving = action.search.includes('saveBriefingDraft');
+		busy = saving ? 'draft' : 'send';
 		error = undefined;
 		urlError = undefined;
 		missed = null;
+		drafted = false;
 		const firstSend = !briefing.sent;
+		const failed = saving ? "The draft couldn't be saved." : "The briefing couldn't be sent.";
 
 		return async ({ result, update }) => {
-			busy = false;
+			busy = null;
 			if (result.type === 'success') {
-				missed = (result.data?.briefing?.missed as string[] | undefined) ?? [];
-				sentNew = firstSend;
+				if (saving) drafted = true;
+				else {
+					missed = (result.data?.briefing?.missed as string[] | undefined) ?? [];
+					sentNew = firstSend;
+				}
 				await update({ reset: false });
 			} else if (result.type === 'failure') {
-				error = result.data?.briefing?.message ?? "The briefing couldn't be sent.";
+				error = result.data?.briefing?.message ?? failed;
 				urlError = result.data?.form?.errors?.briefUrl?.[0];
 			} else if (result.type === 'error') {
-				error = "The briefing couldn't be sent. Try again in a moment.";
+				error = `${failed} Try again in a moment.`;
 			}
 		};
 	};
@@ -57,6 +75,7 @@
 	function onclose() {
 		error = undefined;
 		missed = null;
+		drafted = false;
 	}
 </script>
 
@@ -73,7 +92,8 @@
 				Changes edit the post in #controller-announcements without pinging anyone again.
 			{:else}
 				Larry posts this in #controller-announcements with the event's name, start time and roster,
-				and pings everyone on the roster through the event's Discord role.
+				and pings each controller next to their position. Save a draft to keep working on it first:
+				anyone on the events team can pick it up.
 			{/if}
 		</p>
 
@@ -81,14 +101,17 @@
 			<Alert level="danger">{error}</Alert>
 		{/if}
 
+		{#if drafted}
+			<Alert level="success" title="Draft saved">Nothing is posted until someone sends it.</Alert>
+		{/if}
+
 		{#if missed}
 			<Alert level="success" title={sentNew ? 'Briefing posted' : 'Briefing updated'}>
 				{#if missed.length > 0}
-					Not pinged, because their Discord account isn't linked or isn't in the server: {missed.join(
-						', '
-					)}.
+					Named instead of pinged, because their Discord account isn't linked or isn't in the
+					server: {missed.join(', ')}.
 				{:else}
-					Everyone on the roster has the event role.
+					Everyone on the roster is mentioned by their Discord account.
 				{/if}
 			</Alert>
 		{/if}
@@ -127,7 +150,26 @@
 
 	{#snippet actions()}
 		<Button variant="secondary" onclick={() => (open = false)}>Close</Button>
-		<Button type="submit" form="briefing-form" disabled={left < 0} {busy} busyLabel="Sending">
+		{#if !briefing.sent}
+			<Button
+				variant="secondary"
+				type="submit"
+				form="briefing-form"
+				formaction="?/saveBriefingDraft"
+				disabled={busy === 'send'}
+				busy={busy === 'draft'}
+				busyLabel="Saving"
+			>
+				Save draft
+			</Button>
+		{/if}
+		<Button
+			type="submit"
+			form="briefing-form"
+			disabled={left < 0 || busy === 'draft'}
+			busy={busy === 'send'}
+			busyLabel="Sending"
+		>
 			{briefing.sent ? 'Update briefing' : 'Send briefing'}
 		</Button>
 	{/snippet}

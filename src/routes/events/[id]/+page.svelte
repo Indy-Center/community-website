@@ -219,11 +219,15 @@
 							Edit Positions
 						</a>
 
-						<!-- An ended event's post stays as it was, and its role is deleted -->
+						<!-- An ended event's post stays as it was -->
 						{#if data.briefing && event.endTime > new Date()}
 							<Button variant="secondary" onclick={() => (briefingOpen = true)}>
 								<IconBullhorn class="h-4 w-4" aria-hidden="true" />
-								{data.briefing.sent ? 'Update briefing' : 'Send briefing'}
+								{data.briefing.sent
+									? 'Update briefing'
+									: data.briefing.draft
+										? 'Briefing draft'
+										: 'Send briefing'}
 							</Button>
 						{/if}
 					{/if}

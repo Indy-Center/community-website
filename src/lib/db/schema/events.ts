@@ -47,16 +47,17 @@ export const eventPositionsTable = sqliteTable(
 
 export type EventBriefing = typeof eventBriefingsTable.$inferSelect;
 
-// The briefing posted to Discord for an event, kept so roster changes can edit the post
+// An event's briefing for Discord: a draft the events team is writing, or the post that went out,
+// kept so roster changes can edit it
 export const eventBriefingsTable = sqliteTable('event_briefings', {
 	eventId: text('event_id').primaryKey(),
 	text: text('text').notNull(),
 	briefUrl: text('brief_url'),
-	// The event's Discord role, which the post pings
-	roleId: text('role_id'),
-	// Larry's messages, in order: the briefing first, then any the roster overflowed into
+	// Larry's messages, in order: the briefing first, then any the roster overflowed into. Empty
+	// for a draft.
 	messageIds: text('message_ids', { mode: 'json' }).notNull().$type<string[]>(),
-	sentAt: integer('sent_at', { mode: 'timestamp' }).notNull(),
+	// When it was first posted; null while it's a draft
+	sentAt: integer('sent_at', { mode: 'timestamp' }),
 	updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull()
 });
 

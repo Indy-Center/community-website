@@ -134,6 +134,13 @@
 			"when": 1796268950813,
 			"tag": "0018_event_position_log",
 			"breakpoints": true
+		},
+		{
+			"idx": 19,
+			"version": "6",
+			"when": 1796348306089,
+			"tag": "0019_event_briefing_drafts",
+			"breakpoints": true
 		}
 	]
 }

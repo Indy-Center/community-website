@@ -7,7 +7,7 @@ import { seedEvent, seedMember, testDb } from '$lib/testing/db';
 import { fakeLarry, type FakeLarry } from '$lib/testing/larry';
 import type { LarryBinding } from '$lib/server/larry';
 import { DISCORD_LIMIT } from '$lib/utils/briefing';
-import { refreshBriefing, removeEventRole, sendBriefing } from './eventBriefing';
+import { clearBriefing, refreshBriefing, saveBriefingDraft, sendBriefing } from './eventBriefing';
 
 // Every member, position and Discord ID here is made up; the repository is public.
 const EVENT_ID = 'event-1';
@@ -24,6 +24,8 @@ let larry: FakeLarry;
 const binding = () => larry as unknown as LarryBinding;
 const send = (text = 'Expect heavy arrivals.', briefUrl: string | null = null) =>
 	sendBriefing(binding(), db, catalogue, EVENT_ID, { text, briefUrl }, ORIGIN);
+const draft = (text = 'Still writing.', briefUrl: string | null = null) =>
+	saveBriefingDraft(db, EVENT_ID, { text, briefUrl });
 const refresh = () => refreshBriefing(binding(), db, async () => catalogue, EVENT_ID, ORIGIN);
 // Moves the event to start and end this many hours from now
 const setEventHours = (start: number, end: number) =>
@@ -68,50 +70,83 @@ beforeEach(async () => {
 	});
 });
 
+describe('saveBriefingDraft', () => {
+	it('keeps the text and link without posting anything', async () => {
+		expect(await draft('Still writing.', 'https://example.test/brief.pdf')).toEqual({ ok: true });
+
+		expect(larry.sent).toEqual([]);
+		expect(await saved()).toMatchObject({
+			text: 'Still writing.',
+			briefUrl: 'https://example.test/brief.pdf',
+			messageIds: [],
+			sentAt: null
+		});
+	});
+
+	it('takes later changes to the draft', async () => {
+		await draft('First go.');
+		await draft('Second go.');
+
+		expect((await saved())?.text).toBe('Second go.');
+	});
+
+	it('refuses once the briefing is posted, so the post and what is kept stay the same', async () => {
+		await send('Posted.');
+
+		expect(await draft('Not posted.')).toMatchObject({ ok: false, status: 409 });
+		expect((await saved())?.text).toBe('Posted.');
+	});
+
+	it('refuses an event that has ended', async () => {
+		await setEventHours(-5, -2);
+
+		expect(await draft()).toMatchObject({ ok: false, status: 400 });
+		expect(await saved()).toBeUndefined();
+	});
+});
+
 describe('sendBriefing', () => {
-	it("gives the roster the event's role, then posts pinging only that role", async () => {
+	it('posts mentioning each controller by their position, pinging only them', async () => {
 		const result = await send('Expect heavy arrivals.', 'https://example.test/brief.pdf');
 
 		expect(result).toEqual({ ok: true, missed: [] });
-		expect(larry.roleSyncs).toEqual([
-			{
-				roles: [
-					{
-						key: 'event-event-1',
-						id: null,
-						name: 'Event: Example Fly-In',
-						rename: true,
-						members: ['100000000000000001'],
-						exclusive: true
-					}
-				]
-			}
-		]);
+		expect(larry.roleSyncs).toEqual([]);
 		expect(larry.sent).toHaveLength(1);
 		const [post] = larry.sent;
 		expect(post.channel).toBe('controller-announcements');
-		expect(post.allowedMentions).toEqual({ roles: ['900000000000000001'] });
+		expect(post.allowedMentions).toEqual({ users: ['100000000000000001'] });
 		expect(post.buttons).toEqual([{ label: 'Open brief', url: 'https://example.test/brief.pdf' }]);
-		expect(post.content).toContain('<@&900000000000000001>\n# [Example Fly-In]');
+		expect(post.content).toMatch(/^# \[Example Fly-In\]/);
 		expect(post.content).toContain('Expect heavy arrivals.');
-		expect(post.content).toContain('## __CRW__\nLC - Jane Doe\nGC - Vacant');
+		expect(post.content).toContain('## __CRW__\nLC - <@100000000000000001>\nGC - Vacant');
 
 		expect(await saved()).toMatchObject({
 			text: 'Expect heavy arrivals.',
 			briefUrl: 'https://example.test/brief.pdf',
-			roleId: '900000000000000001',
 			messageIds: ['message-1']
 		});
 	});
 
-	it('names rostered controllers the ping misses: not in the server, or nothing linked', async () => {
+	it('names, without pinging, controllers not in the server or with nothing linked', async () => {
 		await db
 			.update(eventPositionsTable)
 			.set({ userId: 'user-alex' })
 			.where(eq(eventPositionsTable.position, 'crw-gnd'));
 
 		expect(await send()).toEqual({ ok: true, missed: ['Al Sample'] });
-		expect(larry.roleSyncs[0].roles[0].members).toEqual(['100000000000000001']);
+		expect(larry.sent[0].content).toContain('GC - Al Sample');
+		expect(larry.sent[0].allowedMentions).toEqual({ users: ['100000000000000001'] });
+	});
+
+	it('sends a saved draft as a first send, pinging the roster', async () => {
+		await draft('Drafted.');
+		await send('Drafted, then finished.');
+
+		expect(larry.sent).toHaveLength(1);
+		expect(larry.sent[0].allowedMentions).toEqual({ users: ['100000000000000001'] });
+		const row = await saved();
+		expect(row).toMatchObject({ text: 'Drafted, then finished.', messageIds: ['message-1'] });
+		expect(row?.sentAt).toBeInstanceOf(Date);
 	});
 
 	it('edits the post when sent again, without pinging or posting anew', async () => {
@@ -123,8 +158,6 @@ describe('sendBriefing', () => {
 			{ messageId: 'message-1', queued: false, buttons: [], allowedMentions: { parse: [] } }
 		]);
 		expect(larry.edited[0].content).toContain('New plan.');
-		// The role is found by the ID it was given
-		expect(larry.roleSyncs[1].roles[0].id).toBe('900000000000000001');
 		expect(await saved()).toMatchObject({ text: 'New plan.', briefUrl: null });
 	});
 
@@ -132,19 +165,7 @@ describe('sendBriefing', () => {
 		const result = await send('x'.repeat(DISCORD_LIMIT));
 
 		expect(result).toMatchObject({ ok: false, status: 400 });
-		expect(larry.roleSyncs).toEqual([]);
 		expect(larry.sent).toEqual([]);
-	});
-
-	it("posts nothing when the role can't be set up", async () => {
-		larry = fakeLarry({ roles: new Error('Missing Permissions') });
-
-		const result = await send();
-
-		expect(result).toMatchObject({ ok: false, status: 502 });
-		expect(result.ok || result.message).toContain('Missing Permissions');
-		expect(larry.sent).toEqual([]);
-		expect(await saved()).toBeUndefined();
 	});
 
 	it("saves nothing when Discord won't take the post", async () => {
@@ -154,11 +175,10 @@ describe('sendBriefing', () => {
 		expect(await saved()).toBeUndefined();
 	});
 
-	it('refuses an event that has ended, and makes no role', async () => {
+	it('refuses an event that has ended', async () => {
 		await setEventHours(-5, -2);
 
 		expect(await send()).toMatchObject({ ok: false, status: 400 });
-		expect(larry.roleSyncs).toEqual([]);
 		expect(larry.sent).toEqual([]);
 	});
 
@@ -180,34 +200,41 @@ describe('refreshBriefing', () => {
 	it('does nothing for an event with no briefing out', async () => {
 		await refresh();
 
-		expect(larry.roleSyncs).toEqual([]);
 		expect(larry.edited).toEqual([]);
 	});
 
-	it('queues an edit of the post and re-syncs the role after a roster change', async () => {
+	it('leaves a draft alone: nothing is posted until someone sends it', async () => {
+		await draft();
+
+		await refresh();
+
+		expect(larry.sent).toEqual([]);
+		expect(larry.edited).toEqual([]);
+	});
+
+	it('queues an edit of the post after a roster change, pinging nobody', async () => {
 		await send();
 		await db
 			.update(eventPositionsTable)
 			.set({ userId: null })
 			.where(eq(eventPositionsTable.position, 'crw-twr'));
+		await db
+			.update(eventPositionsTable)
+			.set({ userId: 'user-jane' })
+			.where(eq(eventPositionsTable.position, 'crw-gnd'));
 
 		await refresh();
 
-		expect(larry.roleSyncs[1].roles[0]).toMatchObject({
-			id: '900000000000000001',
-			members: [],
-			exclusive: true
-		});
 		expect(larry.edited).toHaveLength(1);
 		expect(larry.edited[0]).toMatchObject({
 			messageId: 'message-1',
 			queued: true,
 			allowedMentions: { parse: [] }
 		});
-		expect(larry.edited[0].content).toContain('LC - Vacant');
+		expect(larry.edited[0].content).toContain('LC - Vacant\nGC - <@100000000000000001>');
 	});
 
-	it('leaves the post and role alone once the event has ended', async () => {
+	it('leaves the post alone once the event has ended', async () => {
 		await send();
 		await setEventHours(-5, -2);
 		await db
@@ -217,7 +244,6 @@ describe('refreshBriefing', () => {
 
 		await refresh();
 
-		expect(larry.roleSyncs).toHaveLength(1);
 		expect(larry.edited).toEqual([]);
 	});
 
@@ -231,7 +257,6 @@ describe('refreshBriefing', () => {
 		await refresh();
 
 		expect(larry.edited[0].content).toContain('# [Renamed Fly-In]');
-		expect(larry.roleSyncs[1].roles[0].name).toBe('Event: Renamed Fly-In');
 	});
 
 	it('moves the roster to a second message when it outgrows the first, and back', async () => {
@@ -258,36 +283,22 @@ describe('refreshBriefing', () => {
 		expect((await saved())?.messageIds).toEqual(['message-1']);
 	});
 
-	it('never throws, so the roster change that called it still goes through', async () => {
+	it('names everyone when Larry cannot say who has Discord, and never throws', async () => {
 		await send();
-		larry = fakeLarry({ links: new Error('Larry is down'), roles: new Error('Larry is down') });
+		larry = fakeLarry({ links: new Error('Larry is down') });
 
 		await expect(refresh()).resolves.toBeUndefined();
+		expect(larry.edited[0].content).toContain('LC - Jane Doe');
 	});
 });
 
-describe('removeEventRole', () => {
-	it("deletes the event's role and forgets the briefing, leaving the post", async () => {
+describe('clearBriefing', () => {
+	it('forgets the briefing and leaves the post', async () => {
 		await send();
 
-		await removeEventRole(binding(), db, EVENT_ID);
+		await clearBriefing(db, EVENT_ID);
 
-		expect(larry.deletedRoles).toEqual([['900000000000000001']]);
 		expect(larry.deleted).toEqual([]);
 		expect(await saved()).toBeUndefined();
-	});
-
-	it('does nothing for an event with no briefing', async () => {
-		await removeEventRole(binding(), db, EVENT_ID);
-
-		expect(larry.deletedRoles).toEqual([]);
-	});
-
-	it("keeps the briefing when Discord won't delete the role, and never throws", async () => {
-		await send();
-		larry = fakeLarry({ deleteRoles: 'Missing Permissions' });
-
-		await expect(removeEventRole(binding(), db, EVENT_ID)).resolves.toBeUndefined();
-		expect(await saved()).toBeDefined();
 	});
 });
