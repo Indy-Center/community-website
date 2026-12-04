@@ -4,7 +4,7 @@ SvelteKit app deployed to `flyindycenter.com`. Handles the public-facing communi
 
 ## Project layout
 
-One SvelteKit app at the repository root, deployed as the `community-website` Worker. `src/worker.ts` is its entry point: it serves the site, and every 5 minutes its cron refreshes the roster (then syncs memberships and the booking system's roster and T2 from it) and sends booking reminders. It also exports `CommunityRpc`, the entrypoint other Workers call ([RPC for other Workers](#rpc-for-other-workers)).
+One SvelteKit app at the repository root, deployed as the `community-website` Worker. `src/worker.ts` is its entry point: it serves the site, and every 5 minutes its cron refreshes the roster (then syncs memberships and the booking system's roster, T2 and S-LC from it) and sends booking reminders. It also exports `CommunityRpc`, the entrypoint other Workers call ([RPC for other Workers](#rpc-for-other-workers)).
 
 Routes:
 
@@ -35,8 +35,8 @@ Server code, in `src/lib/server/`:
 - `session.ts` — the site's own sessions in D1, and their cookie.
 - `identity.ts` — OAuth client for the identity server, its userinfo lookup, and the API calls under community's own client token (`clientToken`, `patchIdentityUser`, `writeOperatingInitials`), and the member's own profile save (`updateOwnProfile`); see "Identity API client". `identityCheck.ts` is the periodic userinfo check `hooks.server.ts` runs, and `oauth.ts` the VATSIM Connect client.
 - `copyProfiles.ts` — copies members' profiles into identity (`scripts/copy-profiles-to-identity.ts`).
-- `bookingsApi.ts` — the booking system's client: bookings, the roster and T2 endorsements. `bookings.ts` names the events bookings belong to.
-- `bookingRoster.ts` — keeps the booking system's roster and T2 endorsements in step with the roster copy.
+- `bookingsApi.ts` — the booking system's client: bookings, the roster and restriction (T2, S-LC) endorsements. `bookings.ts` names the events bookings belong to.
+- `bookingRoster.ts` — keeps the booking system's roster and T2 and S-LC endorsements in step with the roster copy.
 - `eventBookings.ts` — books event rosters on the booking calendar.
 - `positions.ts` — reads the CMS positions catalogue. `keptReads.ts` keeps reads from other systems (the booking list, the catalogue) and serves them stale while those systems fail.
 - `cms/` — the CMS client for the partners document. `partners.ts` reads that document as the visitor may see it (member perks in full if signed in, only a count for a guest), or null when the CMS is down and no copy is kept. Every page that shows partners reads through it.
@@ -433,7 +433,8 @@ There is no `.env` template. The vars in `wrangler.jsonc` cover the rest; set th
 - `CMS_URL`, `COMMUNITY_API_TOKEN` — partners; see above.
 - `VATUSA_API_KEY` — VATUSA API calls, such as adding a visitor. (The roster comes from the training app.)
 - `VATSIM_BOOKING_API_URL`, `VATSIM_BOOKING_API_KEY` — the booking system: its base URL (including `/api`) and our organization's API key. In production they are a GitHub repo variable and secret, which the deploy passes to the Worker (see [Deployment](#deployment)). Without both the bookings page loads empty and booking is disabled; see [Bookings from a fake booking system](#bookings-from-a-fake-booking-system) to try it locally.
-- `VATSIM_BOOKING_T2_RESTRICTION_ID` — the booking system's Indy Center (T2) restriction, created once; T2 sync is off without it. A GitHub repo variable, which the deploy passes to the Worker. See [Roster and T2 in the booking system](#roster-and-t2-in-the-booking-system).
+- `VATSIM_BOOKING_T2_RESTRICTION_ID` — the booking system's Indy Center (T2) restriction, created once; T2 sync is off without it. A GitHub repo variable, which the deploy passes to the Worker. See [Roster, T2 and S-LC in the booking system](#roster-t2-and-s-lc-in-the-booking-system).
+- `VATSIM_BOOKING_S_LC_RESTRICTION_ID` — the booking system's S-LC restriction (`40`), which bridges an S1 to the simple towers; S-LC sync is off without it. A GitHub repo variable, like the T2 one.
 - `DISCORD_WEBHOOK_SENIOR_STAFF_ALERTS`, `DISCORD_WEBHOOK_TECH_TEAM_ALERTS` — Discord alerts.
 - `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` — Link Discord on the profile, through the "Indy Center" Discord app; see [Linked accounts](#linked-accounts). Without them Link Discord says Discord didn't confirm the account.
 
@@ -507,8 +508,8 @@ through `src/lib/server/bookingsApi.ts`; see the settings above and the fake bel
   can't go (a confirm dialog, an aria-label, the Discord reminder), `positionText` words it the same
   way. Retired positions are never offered. Positions sort TMU first, then Center,
   Approach/Departure, Tower, Ground, Ramp and Clearance.
-- **Certifications.** The site decides who may book what; the booking system only checks T2 (see
-  below). The rules are in code, `getSopRequirements` in `src/lib/utils/bookings.ts`: S-GC for
+- **Certifications.** The site decides who may book what; the booking system only checks ratings,
+  plus T2 and the S-LC bridge for S1s at simple towers (see below). The rules are in code, `getSopRequirements` in `src/lib/utils/bookings.ts`: S-GC for
   ground and S-LC for tower at the simple ATCTs of SOP 3.20 (`SIMPLE_ATCT_FACILITIES`), A-GC and A-LC
   at every other ATCT, S-GC for clearance, T-RC for approach and E-RC with T2-CTR for center. They
   replace the CMS's `requiredCredentials`, which don't follow the SOP yet; once the CMS does, drop
@@ -549,9 +550,9 @@ Bookings sit in its memory and reset when it stops. Like the real one, it refuse
 overlaps another on the same position, and the site shows its reason. Without both settings the
 page loads empty and booking is disabled.
 
-### Roster and T2 in the booking system
+### Roster, T2 and S-LC in the booking system
 
-The booking system keeps its own copy of our roster and of who holds T2. We don't use its portal,
+The booking system keeps its own copy of our roster and of who holds T2 and S-LC. We don't use its portal,
 so the roster cron (`src/lib/server/bookingRoster.ts`) keeps both in step after each good roster
 refresh, every five minutes:
 
@@ -562,11 +563,22 @@ refresh, every five minutes:
 - **T2.** Every rostered controller holding `T2-CTR` is endorsed on the Indy Center restriction
   (`IND_*_CTR`), and anyone else's endorsement is revoked. The restriction is created once, by the
   **Create the T2 restriction** workflow (Actions tab, run by hand; it uses the same repo variable `VATSIM_BOOKING_API_URL` and secret `VATSIM_BOOKING_API_KEY` as the deploy). Its run summary gives the ID, which goes in the repo variable `VATSIM_BOOKING_T2_RESTRICTION_ID`; T2 sync is off until it is set and the site redeployed.
+- **S-LC.** The booking system only checks VATSIM ratings, so it refuses an S1 a tower. Its S-LC
+  restriction bridges an S1 to the simple towers in its patterns list. Every rostered controller
+  holding `S-LC`, or anything above it on the ladder (`A-LC` and up), is endorsed on it, and anyone
+  else's endorsement is revoked. The restriction already exists (ID `40`); its ID goes in the repo
+  variable `VATSIM_BOOKING_S_LC_RESTRICTION_ID`. Towers are added or removed with
+  `PUT /org/restrictions/40` and a new patterns list.
+
+Endorsements have no duration, so they last until revoked; the booking system only takes CIDs
+already on our roster there, which is why the roster goes first. The **List our booking
+restrictions** workflow (Actions tab, run by hand, read-only) lists every restriction we have, with
+its ID, tier, patterns, whether it bridges a rating (`bridgesRating`) and number of holders, and marks the ones the two settings point at.
 
 With the fake, create the restriction and put its ID in `.env`:
 
 ```bash
-curl -s -X POST http://localhost:8790/api/org/session/restrictions -H 'Authorization: Bearer x' \
+curl -s -X POST http://localhost:8790/api/org/restrictions -H 'Authorization: Bearer x' \
   -H 'Content-Type: application/json' -d '{"name":"Indy Center","tier":"T2","patterns":"IND_*_CTR"}'
 ```
 
@@ -607,7 +619,7 @@ npm run build && npm run deploy
 
 The roster cron deploys with the site; it is `triggers.crons` in `wrangler.jsonc`.
 
-Production secrets (OAuth client secrets, `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`, `COMMUNITY_API_TOKEN`, `VATUSA_API_KEY`, the Discord webhooks) live in Cloudflare — set each with `wrangler secret put`. The booking system's settings are the exception: `VATSIM_BOOKING_API_URL` and `VATSIM_BOOKING_T2_RESTRICTION_ID` are GitHub repo variables and `VATSIM_BOOKING_API_KEY` a repo secret (Settings → Secrets and variables → Actions), and the deploy workflow passes them to the Worker.
+Production secrets (OAuth client secrets, `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`, `COMMUNITY_API_TOKEN`, `VATUSA_API_KEY`, the Discord webhooks) live in Cloudflare — set each with `wrangler secret put`. The booking system's settings are the exception: `VATSIM_BOOKING_API_URL`, `VATSIM_BOOKING_T2_RESTRICTION_ID` and `VATSIM_BOOKING_S_LC_RESTRICTION_ID` are GitHub repo variables and `VATSIM_BOOKING_API_KEY` a repo secret (Settings → Secrets and variables → Actions), and the deploy workflow passes them to the Worker.
 
 ## Disclaimer
 

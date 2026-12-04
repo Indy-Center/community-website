@@ -3,9 +3,36 @@ import type { Database } from '$lib/server/db';
 import { logger } from '$lib/server/logger';
 import { fetchRoster } from '$lib/server/vatsim/vatusaDataClient';
 import type { BookingsClient } from '$lib/types/bookings';
-import { hasChanges, rosterChanges, t2Changes, toBookingMembers } from '$lib/utils/bookingRoster';
+import {
+	endorsementChanges,
+	hasChanges,
+	holdsSimpleLocal,
+	holdsT2,
+	rosterChanges,
+	toBookingMembers,
+	type RosterController
+} from '$lib/utils/bookingRoster';
 
-let warnedNoRestriction = false;
+/** The booking system's restrictions we endorse controllers on, by ID; each is off while unset. */
+export type BookingRestrictions = {
+	/** Indy Center (T2), the VATSIM_BOOKING_T2_RESTRICTION_ID setting. */
+	t2?: string;
+	/** S-LC, the VATSIM_BOOKING_S_LC_RESTRICTION_ID setting. */
+	simpleLocal?: string;
+};
+
+// Each restriction: what it's called in the logs, its setting, and who should hold it
+const RESTRICTIONS = [
+	{ key: 't2', label: 'T2', setting: 'VATSIM_BOOKING_T2_RESTRICTION_ID', holds: holdsT2 },
+	{
+		key: 'simpleLocal',
+		label: 'S-LC',
+		setting: 'VATSIM_BOOKING_S_LC_RESTRICTION_ID',
+		holds: holdsSimpleLocal
+	}
+] as const;
+
+const warnedUnset = new Set<string>();
 
 /**
  * Brings the booking system in line with the roster copy, after each good roster refresh:
@@ -13,9 +40,9 @@ let warnedNoRestriction = false;
  * - **Roster.** Every rostered controller, home and visiting, with their rating, home flag and
  *   mentor flag. Only when something differs is the whole roster sent; the booking system removes
  *   anyone left out.
- * - **T2.** Every rostered controller holding T2-CTR is endorsed on the Indy Center restriction
- *   (`restrictionId`, the VATSIM_BOOKING_T2_RESTRICTION_ID setting), and anyone else's endorsement
- *   is revoked. Off while the setting is missing.
+ * - **Restrictions.** Every rostered controller holding T2-CTR is endorsed on the Indy Center (T2)
+ *   restriction, and every one holding S-LC or higher on the S-LC restriction; anyone else's
+ *   endorsement is revoked. Each is off while its setting is missing.
  *
  * Both compare what the booking system has with what it should have, so a failed run is put right
  * by the next. Failures are logged, never thrown: this must not hold up the membership sync.
@@ -23,21 +50,27 @@ let warnedNoRestriction = false;
 export async function syncBookingSystem(
 	client: BookingsClient | undefined,
 	db: Database,
-	restrictionId: string | undefined
+	restrictions: BookingRestrictions
 ) {
 	if (!client) return;
-	if (!restrictionId && !warnedNoRestriction) {
-		warnedNoRestriction = true;
-		logger.warn('VATSIM_BOOKING_T2_RESTRICTION_ID is not set; T2 sync is off');
-	}
+	const active = RESTRICTIONS.flatMap((restriction) => {
+		const id = restrictions[restriction.key];
+		if (id) return [{ ...restriction, id }];
+		if (!warnedUnset.has(restriction.setting)) {
+			warnedUnset.add(restriction.setting);
+			logger.warn(`${restriction.setting} is not set; ${restriction.label} sync is off`);
+		}
+		return [];
+	});
 
 	// Each read may fail on its own; whatever arrives is used
-	const [controllers, home, current, granted] = await Promise.all([
+	const [controllers, home, current, ...granted] = await Promise.all([
 		db
 			.select({
 				cid: vatsimControllersTable.cid,
 				rating: vatsimControllersTable.rating,
 				roles: vatsimControllersTable.roles,
+				certification: vatsimControllersTable.certification,
 				endorsements: vatsimControllersTable.endorsements
 			})
 			.from(vatsimControllersTable),
@@ -48,19 +81,16 @@ export async function syncBookingSystem(
 		client
 			.listMembers()
 			.catch((error) => (logger.error('Could not read the booking system roster', error), null)),
-		restrictionId
-			? client
-					.listEndorsements(restrictionId)
-					.catch(
-						(error) => (
-							logger.error(
-								`Could not read the T2 endorsements on restriction ${restrictionId}`,
-								error
-							),
-							null
-						)
+		...active.map(({ id, label }) =>
+			client
+				.listEndorsements(id)
+				.catch(
+					(error) => (
+						logger.error(`Could not read the ${label} endorsements on restriction ${id}`, error),
+						null
 					)
-			: null
+				)
+		)
 	]);
 
 	if (controllers.length === 0) {
@@ -75,12 +105,17 @@ export async function syncBookingSystem(
 		logger.warn('Not syncing the booking system roster: VATUSA home roster unavailable');
 	}
 
-	if (restrictionId && granted) await pushT2(client, restrictionId, controllers, granted);
+	for (const [i, restriction] of active.entries()) {
+		const endorsements = granted[i];
+		if (!endorsements) continue;
+		const { grant, revoke } = endorsementChanges(controllers, endorsements, restriction.holds);
+		await pushEndorsements(client, restriction, grant, revoke);
+	}
 }
 
 async function pushRoster(
 	client: BookingsClient,
-	controllers: Parameters<typeof toBookingMembers>[0],
+	controllers: RosterController[],
 	home: Set<string>,
 	current: Awaited<ReturnType<BookingsClient['listMembers']>>
 ) {
@@ -105,29 +140,27 @@ async function pushRoster(
 	}
 }
 
-async function pushT2(
+async function pushEndorsements(
 	client: BookingsClient,
-	restrictionId: string,
-	controllers: Parameters<typeof t2Changes>[0],
-	granted: Parameters<typeof t2Changes>[1]
+	{ id, label }: { id: string; label: string },
+	grant: number[],
+	revoke: ReturnType<typeof endorsementChanges>['revoke']
 ) {
-	const { grant, revoke } = t2Changes(controllers, granted);
-
 	// One at a time, so one failure doesn't stop the rest
 	for (const cid of grant) {
 		try {
-			await client.grantEndorsement(restrictionId, cid);
-			logger.info(`Granted T2 to ${cid}`);
+			await client.grantEndorsement(id, cid);
+			logger.info(`Granted ${label} to ${cid}`);
 		} catch (error) {
-			logger.error(`Could not grant T2 to ${cid}`, error);
+			logger.error(`Could not grant ${label} to ${cid}`, error);
 		}
 	}
 	for (const endorsement of revoke) {
 		try {
-			await client.revokeEndorsement(restrictionId, endorsement.id);
-			logger.info(`Revoked T2 from ${endorsement.cid}`);
+			await client.revokeEndorsement(id, endorsement.id);
+			logger.info(`Revoked ${label} from ${endorsement.cid}`);
 		} catch (error) {
-			logger.error(`Could not revoke T2 from ${endorsement.cid}`, error);
+			logger.error(`Could not revoke ${label} from ${endorsement.cid}`, error);
 		}
 	}
 }

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { BookingMember } from '$lib/types/bookings';
 import {
+	endorsementChanges,
 	hasChanges,
+	holdsSimpleLocal,
+	holdsT2,
 	rosterChanges,
-	t2Changes,
 	toBookingMembers,
 	type RosterController
 } from './bookingRoster';
@@ -12,6 +14,7 @@ import {
 const controller = (row: Partial<RosterController> & { cid: string }): RosterController => ({
 	rating: 'S2',
 	roles: [],
+	certification: null,
 	endorsements: [],
 	...row
 });
@@ -97,8 +100,10 @@ describe('rosterChanges', () => {
 	});
 });
 
-describe('t2Changes', () => {
+describe('endorsementChanges', () => {
 	const t2 = (cid: string) => controller({ cid, endorsements: ['T2-CTR'] });
+	const t2Changes = (controllers: RosterController[], granted: { id: string; cid: number }[]) =>
+		endorsementChanges(controllers, granted, holdsT2);
 
 	it('grants a new holder, visitor or home', () => {
 		expect(t2Changes([t2('1000001'), controller({ cid: '1000002' })], [])).toEqual({
@@ -114,7 +119,7 @@ describe('t2Changes', () => {
 		});
 	});
 
-	it('revokes from someone who lost T2-CTR, or left the roster', () => {
+	it('revokes from someone who lost the credential, or left the roster', () => {
 		const { grant, revoke } = t2Changes(
 			[controller({ cid: '1000001' })],
 			[
@@ -136,5 +141,20 @@ describe('t2Changes', () => {
 			]
 		);
 		expect(revoke.map((e) => e.id)).toEqual(['e2']);
+	});
+});
+
+describe('holdsSimpleLocal', () => {
+	it('picks S-LC holders and anyone above it on the ladder', () => {
+		expect(holdsSimpleLocal(controller({ cid: '1', endorsements: ['S-LC'] }))).toBe(true);
+		expect(holdsSimpleLocal(controller({ cid: '2', certification: 'A-LC' }))).toBe(true);
+		expect(holdsSimpleLocal(controller({ cid: '3', certification: 'T-RC' }))).toBe(true);
+	});
+
+	it('leaves out ground-only controllers and those with nothing', () => {
+		expect(holdsSimpleLocal(controller({ cid: '1', certification: 'A-GC' }))).toBe(false);
+		expect(holdsSimpleLocal(controller({ cid: '2', certification: 'S-GC' }))).toBe(false);
+		expect(holdsSimpleLocal(controller({ cid: '3', endorsements: ['T2-CTR'] }))).toBe(false);
+		expect(holdsSimpleLocal(controller({ cid: '4' }))).toBe(false);
 	});
 });

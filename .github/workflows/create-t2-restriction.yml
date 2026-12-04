@@ -23,6 +23,10 @@ on:
         description: Comma-separated callsign patterns (* matches letters and digits)
         default: IND_*_CTR
         required: true
+      bridges_rating:
+        description: Bridges a rating (stands in for the next rating, as S-LC does for an S1 on a tower). Leave off for T2, where everyone booking those positions needs the endorsement.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -37,13 +41,14 @@ jobs:
           NAME: ${{ inputs.name }}
           TIER: ${{ inputs.tier }}
           PATTERNS: ${{ inputs.patterns }}
+          BRIDGES: ${{ inputs.bridges_rating }}
         run: |
           set -euo pipefail
           if [ -z "$API_URL" ] || [ -z "$API_KEY" ]; then
             echo "::error::Set the VATSIM_BOOKING_API_URL repo variable and VATSIM_BOOKING_API_KEY repo secret first"
             exit 1
           fi
-          base="${API_URL%/}/org/session/restrictions"
+          base="${API_URL%/}/org/restrictions"
 
           # Calls the booking system; fails the run, showing its answer, on anything but 2xx
           call() {
@@ -63,7 +68,8 @@ jobs:
             outcome="already exists"
           else
             body=$(jq -n --arg name "$NAME" --arg tier "$TIER" --arg patterns "$PATTERNS" \
-              '{name: $name, tier: $tier, patterns: $patterns}')
+              --argjson bridges "$BRIDGES" \
+              '{name: $name, tier: $tier, patterns: $patterns} + (if $bridges then {bridgesRating: true} else {} end)')
             call -X POST -H 'Content-Type: application/json' --data "$body" "$base"
             id=$(jq -r '.data.id // .id // empty' response.json)
             if [ -z "$id" ]; then

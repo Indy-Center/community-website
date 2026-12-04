@@ -1,4 +1,4 @@
-import { syncBookingSystem } from '$lib/server/bookingRoster';
+import { syncBookingSystem, type BookingRestrictions } from '$lib/server/bookingRoster';
 import type { Database } from '$lib/server/db';
 import type { BookingsClient } from '$lib/types/bookings';
 import { syncMemberships } from '$lib/server/membership';
@@ -11,28 +11,28 @@ import { logger } from '$lib/server/logger';
 
 /**
  * The five-minute job: refreshes the roster copy from the training app and, after a good
- * refresh, syncs memberships and the booking system (roster and T2) from it. The staff points of
+ * refresh, syncs memberships and the booking system (roster, T2 and S-LC) from it. The staff points of
  * contact come from VATUSA on their own, whatever the training app answers.
  */
 export async function runProcessRoster({
 	training,
 	db,
 	bookings,
-	t2RestrictionId
+	restrictions = {}
 }: {
 	training: TrainingRoster;
 	db: Database;
 	bookings?: BookingsClient;
-	t2RestrictionId?: string;
+	restrictions?: BookingRestrictions;
 }) {
-	await Promise.all([refreshAndSync(training, db, bookings, t2RestrictionId), syncStaffPocs(db)]);
+	await Promise.all([refreshAndSync(training, db, bookings, restrictions), syncStaffPocs(db)]);
 }
 
 async function refreshAndSync(
 	training: TrainingRoster,
 	db: Database,
 	bookings: BookingsClient | undefined,
-	t2RestrictionId: string | undefined
+	restrictions: BookingRestrictions
 ) {
 	if (!(await refreshRoster({ training, db }))) {
 		logger.warn('Skipping the membership and booking syncs: the roster copy was not refreshed');
@@ -42,7 +42,7 @@ async function refreshAndSync(
 	// Independent, so a booking system failure never holds up memberships; failures still fail the run
 	const [memberships] = await Promise.allSettled([
 		syncMemberships(db),
-		syncBookingSystem(bookings, db, t2RestrictionId)
+		syncBookingSystem(bookings, db, restrictions)
 	]);
 	if (memberships.status === 'rejected') throw memberships.reason;
 }
