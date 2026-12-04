@@ -1,0 +1,85 @@
+name: List our booking restrictions
+
+# Run by hand from the Actions tab. Reads only: GET /org/restrictions with our API key, which lists
+# every GCAP position restriction our organization has, with its ID, name, tier, callsign
+# patterns and whether it bridges a rating (stands in for the next rating, as S-LC does for an S1
+# on a tower), and how many controllers hold each (GET /org/restrictions/:id/endorsements). The run
+# summary shows them, marking the ones the site's settings point at; the full answers are attached
+# to the run as booking-restrictions.json.
+#
+# Needs the repo variable VATSIM_BOOKING_API_URL (the base URL, including /api) and the repo secret
+# VATSIM_BOOKING_API_KEY (Settings, Secrets and variables, Actions), the same ones the deploy uses.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read /org/restrictions
+        env:
+          API_URL: ${{ vars.VATSIM_BOOKING_API_URL }}
+          API_KEY: ${{ secrets.VATSIM_BOOKING_API_KEY }}
+          T2_ID: ${{ vars.VATSIM_BOOKING_T2_RESTRICTION_ID }}
+          S_LC_ID: ${{ vars.VATSIM_BOOKING_S_LC_RESTRICTION_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$API_URL" ] || [ -z "$API_KEY" ]; then
+            echo "::error::Set the VATSIM_BOOKING_API_URL repo variable and VATSIM_BOOKING_API_KEY repo secret first"
+            exit 1
+          fi
+          base="${API_URL%/}/org/restrictions"
+
+          # GETs from the booking system into $1; fails the run, showing its answer, on anything but 2xx
+          get() {
+            local status
+            status=$(curl -sS -o "$1" -w '%{http_code}' -H "Authorization: Bearer $API_KEY" \
+              -H 'Accept: application/json' "$2")
+            if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
+              echo "::error::The booking system answered $status for $2"
+              cat "$1"
+              exit 1
+            fi
+          }
+
+          get restrictions.json "$base"
+
+          # Each restriction with how many hold it
+          echo '{}' > holders.json
+          for id in $(jq -r '.data[]?.id' restrictions.json); do
+            get endorsements.json "$base/$id/endorsements"
+            jq --arg id "$id" --slurpfile e endorsements.json '. + {($id): ($e[0].data // [] | length)}' \
+              holders.json > holders.next && mv holders.next holders.json
+          done
+          jq --slurpfile h holders.json '.data |= map(. + {holders: $h[0][(.id | tostring)]})' \
+            restrictions.json > booking-restrictions.json
+
+          jq -r --arg t2 "$T2_ID" --arg slc "$S_LC_ID" '
+            (.data // []) as $r
+            | "### Booking restrictions (\($r | length))",
+              "",
+              (if ($r | length) == 0 then "None."
+               else ("| ID | Name | Tier | Patterns | Bridges rating | Holders | Site setting |",
+                     "| --- | --- | --- | --- | --- | --- | --- |",
+                     ($r[] | (.id | tostring) as $id
+                       | "| \($id) | \(.name) | \(.tier // "") | `\(.patterns | if type == "array" then join(", ") else (. // "") end)` | \(if .bridgesRating then "yes" else "no" end) | \(.holders // "?") | \(
+                           if $id == $t2 then "`VATSIM_BOOKING_T2_RESTRICTION_ID`"
+                           elif $id == $slc then "`VATSIM_BOOKING_S_LC_RESTRICTION_ID`"
+                           else "" end) |")) end),
+              "",
+              "T2 setting: `\(if $t2 == "" then "not set" else $t2 end)`; S-LC setting: `\(if $slc == "" then "not set" else $slc end)`."
+          ' booking-restrictions.json >> "$GITHUB_STEP_SUMMARY"
+
+          jq -r '.data // [] | .[] | "\(.id)\t\(.name)\t\(.tier // "")\t\(.patterns | if type == "array" then join(", ") else (. // "") end)\t\(.holders) holders"' \
+            booking-restrictions.json
+
+      - name: Attach the full answer
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: booking-restrictions
+          path: booking-restrictions.json
+          if-no-files-found: ignore

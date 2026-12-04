@@ -27,6 +27,8 @@ declare global {
 			VATSIM_BOOKING_API_KEY?: string;
 			/** The booking system's Indy Center (T2) restriction; T2 sync is off without it. */
 			VATSIM_BOOKING_T2_RESTRICTION_ID?: string;
+			/** The booking system's S-LC restriction, bridging S1s to simple towers; off without it. */
+			VATSIM_BOOKING_S_LC_RESTRICTION_ID?: string;
 		}
 	}
 	namespace App {

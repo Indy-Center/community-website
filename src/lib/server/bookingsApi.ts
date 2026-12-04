@@ -80,7 +80,7 @@ export function createBookingsApi(options: BookingsApiOptions): BookingsClient {
 	const now = options.now ?? Date.now;
 	const base = options.baseUrl.replace(/\/+$/, '');
 	const external = (id: string) => `/bookings/external/${encodeURIComponent(id)}`;
-	const restriction = (id: string) => `/org/session/restrictions/${encodeURIComponent(id)}`;
+	const restriction = (id: string) => `/org/restrictions/${encodeURIComponent(id)}`;
 
 	/**
 	 * One request to the booking system, returning its `data`. 404 comes back as `null` for the

@@ -266,7 +266,12 @@ describe('the booking system sync', () => {
 	it('sends the refreshed roster and T2 to the booking system', async () => {
 		const bookings = stubBookingsClient();
 
-		await runProcessRoster({ training: fakeTraining(GOOD), db, bookings, t2RestrictionId: 'r-1' });
+		await runProcessRoster({
+			training: fakeTraining(GOOD),
+			db,
+			bookings,
+			restrictions: { t2: 'r-1' }
+		});
 
 		expect(bookings.replaceMembers).toHaveBeenCalledWith([
 			{ cid: 1000001, rating: 4, role: 'member', isHome: true, isMentor: true },
@@ -287,7 +292,12 @@ describe('the booking system sync', () => {
 		bookings.listMembers.mockRejectedValue(new Error('The booking system answered 503'));
 		bookings.replaceMembers.mockRejectedValue(new Error('The booking system answered 503'));
 
-		await runProcessRoster({ training: fakeTraining(GOOD), db, bookings, t2RestrictionId: 'r-1' });
+		await runProcessRoster({
+			training: fakeTraining(GOOD),
+			db,
+			bookings,
+			restrictions: { t2: 'r-1' }
+		});
 
 		expect(await membership('user-jordan')).toBe('controller');
 	});
@@ -297,7 +307,7 @@ describe('the booking system sync', () => {
 		training.down();
 		const bookings = stubBookingsClient();
 
-		await runProcessRoster({ training, db, bookings, t2RestrictionId: 'r-1' });
+		await runProcessRoster({ training, db, bookings, restrictions: { t2: 'r-1' } });
 
 		expect(bookings.listMembers).not.toHaveBeenCalled();
 		expect(bookings.replaceMembers).not.toHaveBeenCalled();

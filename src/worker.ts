@@ -30,7 +30,10 @@ export default {
 				training: env.TRAINING,
 				db: drizzle(env.DB),
 				bookings,
-				t2RestrictionId: env.VATSIM_BOOKING_T2_RESTRICTION_ID
+				restrictions: {
+					t2: env.VATSIM_BOOKING_T2_RESTRICTION_ID,
+					simpleLocal: env.VATSIM_BOOKING_S_LC_RESTRICTION_ID
+				}
 			}),
 			runRemindBookings(env.LARRY, bookings, positions, new Date(event.scheduledTime))
 		]);

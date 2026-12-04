@@ -229,7 +229,7 @@ describe('roster', () => {
 });
 
 describe('T2 endorsements', () => {
-	const PATH = '/org/session/restrictions/r-1/endorsements';
+	const PATH = '/org/restrictions/r-1/endorsements';
 
 	it('lists, grants and revokes on the restriction by its ID', async () => {
 		const api = fakeApi({

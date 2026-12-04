@@ -1,13 +1,14 @@
-import { T2_ENDORSEMENT } from '$lib/config/bookings';
+import { SIMPLE_LOCAL_CREDENTIAL, T2_ENDORSEMENT } from '$lib/config/bookings';
 import { ATC_RATINGS } from '$lib/config/ratings';
 import type { BookingMember, RestrictionEndorsement } from '$lib/types/bookings';
-import { isMentor } from '$lib/utils/bookings';
+import { isMentor, meetsRequirements } from '$lib/utils/bookings';
 
 // What the roster sync needs of each controller in the roster copy
 export type RosterController = {
 	cid: string;
 	rating: string;
 	roles: string[];
+	certification: string | null;
 	endorsements: string[];
 };
 
@@ -58,14 +59,30 @@ export function rosterChanges(current: BookingMember[], wanted: BookingMember[])
 export const hasChanges = (changes: ReturnType<typeof rosterChanges>) =>
 	changes.added.length + changes.changed.length + changes.removed.length > 0;
 
+/** Holds T2-CTR: endorsed on the Indy Center (T2) restriction. */
+export const holdsT2 = (c: RosterController) => c.endorsements.includes(T2_ENDORSEMENT);
+
 /**
- * The T2 grants and revokes that bring the Indy Center restriction in line with the roster: every
- * rostered controller holding T2-CTR is endorsed, and nobody else. A CID granted twice keeps one.
+ * Holds S-LC, or a credential above it on the ladder (A-LC and up): endorsed on the S-LC
+ * restriction, which lets an S1 book the simple towers the booking system would otherwise refuse.
  */
-export function t2Changes(controllers: RosterController[], granted: RestrictionEndorsement[]) {
-	const holders = new Set(
-		controllers.filter((c) => c.endorsements.includes(T2_ENDORSEMENT)).map((c) => Number(c.cid))
+export const holdsSimpleLocal = (c: RosterController) =>
+	meetsRequirements(
+		{ requiredCredentials: [{ anyOf: [SIMPLE_LOCAL_CREDENTIAL] }] },
+		c.certification,
+		c.endorsements
 	);
+
+/**
+ * The grants and revokes that bring one restriction's endorsements in line with the roster: every
+ * rostered controller `holds` picks is endorsed, and nobody else. A CID granted twice keeps one.
+ */
+export function endorsementChanges(
+	controllers: RosterController[],
+	granted: RestrictionEndorsement[],
+	holds: (controller: RosterController) => boolean
+) {
+	const holders = new Set(controllers.filter(holds).map((c) => Number(c.cid)));
 
 	const kept = new Set<number>();
 	const revoke: RestrictionEndorsement[] = [];

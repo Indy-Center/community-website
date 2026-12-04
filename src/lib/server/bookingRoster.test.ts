@@ -8,6 +8,8 @@ const vatusa = vi.hoisted(() => ({ home: vi.fn() }));
 vi.mock('$lib/server/vatsim/vatusaDataClient', () => ({ fetchRoster: vatusa.home }));
 
 const RESTRICTION = 'restriction-1';
+const S_LC = 'restriction-40';
+const t2Only = { t2: RESTRICTION };
 let db: Database;
 
 // Every member here is made up; the repository is public.
@@ -40,7 +42,7 @@ describe('syncBookingSystem roster', () => {
 	it('sends every rostered controller, home and visiting, with every field', async () => {
 		const client = stubBookingsClient();
 
-		await syncBookingSystem(client, db, RESTRICTION);
+		await syncBookingSystem(client, db, t2Only);
 
 		expect(vatusa.home).toHaveBeenCalledWith('home');
 		expect(client.replaceMembers).toHaveBeenCalledWith(inSync);
@@ -52,7 +54,7 @@ describe('syncBookingSystem roster', () => {
 			endorsements: [{ id: 'e1', cid: 1000001 }]
 		});
 
-		await syncBookingSystem(client, db, RESTRICTION);
+		await syncBookingSystem(client, db, t2Only);
 
 		expect(client.replaceMembers).not.toHaveBeenCalled();
 		expect(client.grantEndorsement).not.toHaveBeenCalled();
@@ -63,7 +65,7 @@ describe('syncBookingSystem roster', () => {
 		vatusa.home.mockRejectedValue(new Error('VATUSA down'));
 		const client = stubBookingsClient();
 
-		await syncBookingSystem(client, db, RESTRICTION);
+		await syncBookingSystem(client, db, t2Only);
 
 		expect(client.replaceMembers).not.toHaveBeenCalled();
 		// T2 doesn't depend on VATUSA
@@ -74,11 +76,11 @@ describe('syncBookingSystem roster', () => {
 		const client = stubBookingsClient();
 		client.replaceMembers.mockRejectedValue(new Error('The booking system answered 503'));
 
-		await expect(syncBookingSystem(client, db, RESTRICTION)).resolves.toBeUndefined();
+		await expect(syncBookingSystem(client, db, t2Only)).resolves.toBeUndefined();
 	});
 
 	it('does nothing without the booking system', async () => {
-		await expect(syncBookingSystem(undefined, db, RESTRICTION)).resolves.toBeUndefined();
+		await expect(syncBookingSystem(undefined, db, t2Only)).resolves.toBeUndefined();
 		expect(vatusa.home).not.toHaveBeenCalled();
 	});
 });
@@ -89,7 +91,7 @@ describe('syncBookingSystem T2', () => {
 			endorsements: [{ id: 'e9', cid: 1000002 }]
 		});
 
-		await syncBookingSystem(client, db, RESTRICTION);
+		await syncBookingSystem(client, db, t2Only);
 
 		expect(client.listEndorsements).toHaveBeenCalledWith(RESTRICTION);
 		expect(client.grantEndorsement).toHaveBeenCalledWith(RESTRICTION, 1000001);
@@ -102,7 +104,7 @@ describe('syncBookingSystem T2', () => {
 	it('is off without the restriction ID setting', async () => {
 		const client = stubBookingsClient();
 
-		await syncBookingSystem(client, db, undefined);
+		await syncBookingSystem(client, db, {});
 
 		expect(client.listEndorsements).not.toHaveBeenCalled();
 		expect(client.grantEndorsement).not.toHaveBeenCalled();
@@ -113,7 +115,7 @@ describe('syncBookingSystem T2', () => {
 		const client = stubBookingsClient();
 		client.listEndorsements.mockRejectedValue(new Error('no restriction restriction-1'));
 
-		await syncBookingSystem(client, db, RESTRICTION);
+		await syncBookingSystem(client, db, t2Only);
 
 		expect(client.grantEndorsement).not.toHaveBeenCalled();
 		expect(client.revokeEndorsement).not.toHaveBeenCalled();
@@ -129,8 +131,68 @@ describe('syncBookingSystem T2', () => {
 		const client = stubBookingsClient();
 		client.grantEndorsement.mockRejectedValueOnce(new Error('refused'));
 
-		await syncBookingSystem(client, db, RESTRICTION);
+		await syncBookingSystem(client, db, t2Only);
 
 		expect(client.grantEndorsement).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('syncBookingSystem S-LC', () => {
+	beforeEach(async () => {
+		// An S1 with S-LC, and an S2 with A-LC: both may work the simple towers
+		await seedMember(db, {
+			cid: '1000003',
+			firstName: 'Casey',
+			lastName: 'Tower',
+			rating: 'S1',
+			endorsements: ['S-LC']
+		});
+		await seedMember(db, {
+			cid: '1000004',
+			firstName: 'Drew',
+			lastName: 'Local',
+			rating: 'S2',
+			certification: 'A-LC'
+		});
+	});
+
+	it('grants S-LC holders and those above it, and revokes everyone else', async () => {
+		const client = stubBookingsClient();
+		client.listEndorsements.mockImplementation(async (id: string) =>
+			id === S_LC ? [{ id: 'e5', cid: 1000002 }] : []
+		);
+
+		await syncBookingSystem(client, db, { simpleLocal: S_LC });
+
+		expect(client.listEndorsements).toHaveBeenCalledWith(S_LC);
+		expect(client.grantEndorsement.mock.calls).toEqual([
+			[S_LC, 1000003],
+			[S_LC, 1000004]
+		]);
+		expect(client.revokeEndorsement).toHaveBeenCalledWith(S_LC, 'e5');
+	});
+
+	it('keeps T2 and S-LC apart when both are set', async () => {
+		const client = stubBookingsClient();
+
+		await syncBookingSystem(client, db, { t2: RESTRICTION, simpleLocal: S_LC });
+
+		expect(client.grantEndorsement.mock.calls).toEqual([
+			[RESTRICTION, 1000001],
+			[S_LC, 1000003],
+			[S_LC, 1000004]
+		]);
+	});
+
+	it('still syncs T2 when the S-LC endorsements cannot be read', async () => {
+		const client = stubBookingsClient();
+		client.listEndorsements.mockImplementation(async (id: string) => {
+			if (id === S_LC) throw new Error('no restriction');
+			return [];
+		});
+
+		await syncBookingSystem(client, db, { t2: RESTRICTION, simpleLocal: S_LC });
+
+		expect(client.grantEndorsement.mock.calls).toEqual([[RESTRICTION, 1000001]]);
 	});
 });

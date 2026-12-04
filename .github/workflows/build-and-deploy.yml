@@ -47,4 +47,4 @@ jobs:
           vars: VATSIM_BOOKING_API_URL
           secrets: VATSIM_BOOKING_API_KEY
           command: >-
-            deploy${{ vars.VATSIM_BOOKING_T2_RESTRICTION_ID && format(' --var VATSIM_BOOKING_T2_RESTRICTION_ID:{0}', vars.VATSIM_BOOKING_T2_RESTRICTION_ID) || '' }}
+            deploy${{ vars.VATSIM_BOOKING_T2_RESTRICTION_ID && format(' --var VATSIM_BOOKING_T2_RESTRICTION_ID:{0}', vars.VATSIM_BOOKING_T2_RESTRICTION_ID) || '' }}${{ vars.VATSIM_BOOKING_S_LC_RESTRICTION_ID && format(' --var VATSIM_BOOKING_S_LC_RESTRICTION_ID:{0}', vars.VATSIM_BOOKING_S_LC_RESTRICTION_ID) || '' }}

@@ -65,17 +65,15 @@ export default {
 		}
 
 		// Position restrictions (GCAP) and their endorsements
-		if (request.method === 'GET' && path === '/org/session/restrictions') return ok(restrictions);
-		if (request.method === 'POST' && path === '/org/session/restrictions') {
+		if (request.method === 'GET' && path === '/org/restrictions') return ok(restrictions);
+		if (request.method === 'POST' && path === '/org/restrictions') {
 			const body = (await request.json()) as Omit<Restriction, 'id'>;
 			const restriction = { id: String(nextId++), ...body };
 			restrictions.push(restriction);
 			endorsements.set(restriction.id, []);
 			return ok(restriction, 201);
 		}
-		const granted = /^\/org\/session\/restrictions\/([^/]+)\/endorsements(?:\/([^/]+))?$/.exec(
-			path
-		);
+		const granted = /^\/org\/restrictions\/([^/]+)\/endorsements(?:\/([^/]+))?$/.exec(path);
 		if (granted) {
 			const list = endorsements.get(decodeURIComponent(granted[1]));
 			if (!list) return refuse(404, 'Restriction not found');
