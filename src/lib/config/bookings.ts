@@ -27,10 +27,10 @@ export const MAX_BOOKING_ADVANCE_DAYS = 180;
 // endorsement. The restriction's own ID is the VATSIM_BOOKING_T2_RESTRICTION_ID setting.
 export const T2_ENDORSEMENT = 'T2-CTR';
 
-// The credential that earns the booking system's S-LC restriction endorsement, which bridges an
-// S1 to the simple towers (A-LC and up count too). The restriction's ID is the
-// VATSIM_BOOKING_S_LC_RESTRICTION_ID setting.
-export const SIMPLE_LOCAL_CREDENTIAL = 'S-LC';
+// The roster endorsement that earns the booking system's S-LC restriction endorsement, which
+// bridges an S1 to the simple towers. Only holding S-LC itself counts, not A-LC or higher. The
+// restriction's ID is the VATSIM_BOOKING_S_LC_RESTRICTION_ID setting.
+export const SIMPLE_LOCAL_ENDORSEMENT = 'S-LC';
 
 // VATUSA facility roles that make someone a mentor: they may book training for students here, and
 // are flagged as mentors in the booking system's roster
