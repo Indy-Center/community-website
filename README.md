@@ -251,29 +251,30 @@ noted in the log and shown to the reviewer. Larry's deploy needs these in `SEND_
 
 Event managers get a **Send briefing** button on an event with a roster. Larry posts the briefing
 in `controller-announcements`. The post has the event's name, linked to its page, its start time,
-the manager's text and the roster, facility by facility, with each vacant position on its own
-line. An optional link to the brief shows as an "Open brief" button. The modal's counter takes
-everything but the text off Discord's 2000 characters, so a briefing is always sent as one
-message.
+the manager's text and the roster, facility by facility, with each position on its own line by its
+short name, less the facility's ID (`DR1` under SDF, not `SDF DR1`). An optional link to the brief
+shows as an "Open brief" button. The modal's counter takes everything but the text off Discord's
+2000 characters, so a briefing is always sent as one message.
 
-Sending first syncs the event's Discord role, `Event: <name>`, with Larry's `syncRoles()`. The
-role holds exactly the roster's controllers who have a Discord account in the server. The post
-pings that role and nobody else. The manager is told who the ping missed.
+Before it goes out, anyone on the events team can **Save draft**: the text and link are kept in
+`event_briefings` with no `sent_at`, and nothing is posted. Roster changes leave a draft alone.
 
-Larry's message IDs and the role's ID are kept in `event_briefings`. After that, every roster
-change (assigning, signing up, adding or removing a position) and every event edit queues an edit
-of the post (`enqueueEdit()`, which pings nobody) and re-syncs the role. If the roster outgrows
-the message, it moves into messages of its own. The code is in `src/lib/server/eventBriefing.ts`,
-and the message is built in `src/lib/utils/briefing.ts`.
+Each rostered controller is mentioned (`<@id>`) next to their position, using the Discord account
+Larry's `getLinks()` reports. The first send pings exactly those controllers (`allowedMentions.users`)
+and nobody else. Controllers with nothing linked, or not in the server, are named instead, and the
+manager is told who.
+
+Larry's message IDs are kept in `event_briefings`. After that, every roster change (assigning,
+signing up, adding or removing a position) and every event edit queues an edit of the post
+(`enqueueEdit()`, which pings nobody). If the roster outgrows the message, it moves into messages
+of its own. The code is in `src/lib/server/eventBriefing.ts`, and the message is built in
+`src/lib/utils/briefing.ts`.
 
 Once an event ends, its post stays as it was: roster changes no longer edit it, and a briefing
-can't be sent. Events are never deleted, so the 5-minute cron deletes the role of every event
-that has ended (`src/lib/server/eventRoles.ts`). Deleting an event deletes its role straight away.
-The post always stays.
+can't be sent. Deleting an event forgets its briefing; the post stays.
 
-Larry's deploy needs `controller-announcements:<channel ID>` in `SEND_CHANNELS`. The bot needs to
-post there and needs Manage Roles. It also needs the Server Members intent, or Larry can add people
-to the role but never remove them.
+Larry's deploy needs `controller-announcements:<channel ID>` in `SEND_CHANNELS`, and the bot needs
+to post there.
 
 ## Event booking problems
 

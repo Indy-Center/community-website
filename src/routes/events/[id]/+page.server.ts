@@ -33,8 +33,10 @@ const alertsFor = (platform: App.Platform | undefined, url: URL): BookingAlerts 
 });
 import {
 	briefingDraft,
+	clearBriefing,
+	isPosted,
 	refreshBriefing,
-	removeEventRole,
+	saveBriefingDraft,
 	sendBriefing
 } from '$lib/server/eventBriefing';
 
@@ -53,7 +55,7 @@ export const load = async ({ locals, params, url }) => {
 				}
 			}
 		}),
-		// Only event managers send briefings
+		// Only event managers write and send briefings
 		manager
 			? locals.db.query.eventBriefingsTable.findFirst({
 					where: eq(eventBriefingsTable.eventId, params.id)
@@ -91,10 +93,12 @@ export const load = async ({ locals, params, url }) => {
 		}
 	}
 
-	// What the briefing modal starts from, and how long the post is before anything is typed
+	// What the briefing modal starts from (the post, or the draft), and how long the post is before
+	// anything is typed
 	const briefing = manager
 		? {
-				sent: !!sentBriefing,
+				sent: isPosted(sentBriefing),
+				draft: !!sentBriefing && !isPosted(sentBriefing),
 				text: sentBriefing?.text ?? '',
 				briefUrl: sentBriefing?.briefUrl ?? '',
 				fixedLength: briefingDraft(
@@ -145,6 +149,28 @@ const briefingSchema = z.object({
 });
 
 export const actions = {
+	saveBriefingDraft: async ({ locals, request, params }) => {
+		if (!canManageEvents(locals.roles)) {
+			return redirect(302, '/');
+		}
+
+		const form = await superValidate(request, zod4(briefingSchema));
+		if (!form.valid) {
+			return fail(400, { form, briefing: { message: 'Check the briefing and try again.' } });
+		}
+
+		const result = await saveBriefingDraft(locals.db, params.id, {
+			text: form.data.text,
+			briefUrl: form.data.briefUrl || null
+		});
+		if (!result.ok) {
+			return fail(result.status, { form, briefing: { message: result.message } });
+		}
+
+		logger.info(`User ${locals.user?.id} saved the briefing draft for event ${params.id}`);
+		return { form, briefing: { drafted: true } };
+	},
+
 	sendBriefing: async ({ locals, request, params, platform, url }) => {
 		if (!canManageEvents(locals.roles)) {
 			return redirect(302, '/');
@@ -181,8 +207,8 @@ export const actions = {
 			where: eq(eventsTable.id, params.id)
 		});
 		if (doomed) await cancelEvent(locals.bookings, locals.db, doomed, alertsFor(platform, url));
-		// The briefing post stays in Discord; the event's role goes
-		await removeEventRole(platform?.env.LARRY, locals.db, params.id);
+		// The briefing post stays in Discord
+		await clearBriefing(locals.db, params.id);
 		await clearBookingProblems(locals.db, params.id);
 		await clearPositionLog(locals.db, params.id);
 

@@ -3,7 +3,6 @@ import { bookingsApiFromEnv } from '$lib/server/bookingsApi';
 import { cacheApiReadStore } from '$lib/server/keptReads';
 import { createPositionsReader } from '$lib/server/positions';
 import { drizzle } from '$lib/server/db';
-import { removeEndedEventRoles } from '$lib/server/eventRoles';
 import { readBio } from '$lib/server/memberBio';
 import { runProcessRoster } from '$lib/server/triggers/processRoster.js';
 import { runRemindBookings } from '$lib/server/triggers/remindBookings.js';
@@ -33,9 +32,7 @@ export default {
 				bookings,
 				t2RestrictionId: env.VATSIM_BOOKING_T2_RESTRICTION_ID
 			}),
-			runRemindBookings(env.LARRY, bookings, positions, new Date(event.scheduledTime)),
-			// Events are never deleted, so their Discord roles go once they're over
-			removeEndedEventRoles(env.LARRY, drizzle(env.DB), new Date(event.scheduledTime))
+			runRemindBookings(env.LARRY, bookings, positions, new Date(event.scheduledTime))
 		]);
 		const errors = results.flatMap((result) =>
 			result.status === 'rejected' ? [result.reason] : []

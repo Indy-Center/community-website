@@ -2,22 +2,30 @@ import { parseCallsign } from '@indy-center/centerline-svelte';
 import { FACILITY_ID } from '$lib/config';
 import type { CmsPosition } from '$lib/types/bookings';
 
-// An event briefing as Larry posts it in Discord: the event role's ping, the event's name and start,
-// the manager's briefing, then the roster, facility by facility. It must fit one Discord message
-// when sent; the roster moves to messages of its own if it later outgrows that.
+// An event briefing as Larry posts it in Discord: the event's name and start, the manager's
+// briefing, then the roster, facility by facility, each controller mentioned next to their
+// position. It must fit one Discord message when sent; the roster moves to messages of its own if
+// it later outgrows that.
 
 /** Discord's limit on a message's content. */
 export const DISCORD_LIMIT = 2000;
 
-// `<@&id>`: Discord IDs run to 20 digits. Counted before the role exists, so the briefing is
-// always measured against the longest ping it could carry.
-const PING_PLACEHOLDER = `<@&${'0'.repeat(20)}>`;
+// `<@id>`: Discord IDs run to 20 digits. The event page counts the post before anyone's Discord
+// account is read, so it keeps room for the longest mention a controller could get.
+const MENTION_PLACEHOLDER = `<@${'0'.repeat(20)}>`;
 
 // Positions in a facility, from the top down; any other type after these
 const TYPE_ORDER = ['CTR', 'APP', 'DEP', 'TWR', 'GND', 'DEL', 'RMP'];
 
-/** One position on the roster, and who holds it (their name as the site shows it), if anyone. */
-export type RosterEntry = { positionId: string; holder: string | null };
+/**
+ * Who holds a position: their name as the site shows it, and the Discord account the post
+ * mentions. `discordId` is null when they have none in the server, so the post names them, and
+ * undefined when it hasn't been read, so the post is measured for whichever is longer.
+ */
+export type RosterHolder = { name: string; discordId?: string | null };
+
+/** One position on the roster, and who holds it, if anyone. */
+export type RosterEntry = { positionId: string; holder: RosterHolder | null };
 
 /** What the post says about the event itself. */
 export type BriefingEvent = { name: string; startTime: Date; url: string };
@@ -37,15 +45,32 @@ export function escapeMentions(text: string) {
 /** The briefing a manager typed, as it is posted. */
 export const cleanBriefing = (text: string) => escapeMentions(text).trim();
 
+/** The user IDs a message mentions: the roster's controllers, since typed mentions are broken. */
+export const mentionedUsers = (content: string) => [
+	...new Set([...content.matchAll(/<@(\d+)>/g)].map(([, id]) => id))
+];
+
 const typeRank = (callsign: string) => {
 	const rank = TYPE_ORDER.indexOf(parseCallsign(callsign)?.type ?? '');
 	return rank === -1 ? TYPE_ORDER.length : rank;
 };
 
+// The section already says the facility, so "SDF DR1" is listed as "DR1" under SDF
+const withoutFacility = (label: string, facility: string) =>
+	label.replace(new RegExp(`^${facility}[\\s_-]+(?=\\S)`, 'i'), '');
+
+function holderLabel(holder: RosterHolder) {
+	const name = escapeMentions(holder.name);
+	if (holder.discordId) return `<@${holder.discordId}>`;
+	if (holder.discordId === null) return name;
+	// Not read yet: as long as the longer of the two, so the count never runs short
+	return name.length >= MENTION_PLACEHOLDER.length ? name : MENTION_PLACEHOLDER;
+}
+
 /**
  * The roster as the post lists it: one section per facility, the center first and then the
- * rest alphabetically, each position on its own line by its short name. Positions the catalogue
- * doesn't know go last, under "Other", by their ID.
+ * rest alphabetically, each position on its own line by its short name, less the facility's ID.
+ * Positions the catalogue doesn't know go last, under "Other", by their ID.
  */
 export function rosterSections(entries: RosterEntry[], catalogue: CmsPosition[]): string[] {
 	const OTHER = 'Other';
@@ -54,8 +79,10 @@ export function rosterSections(entries: RosterEntry[], catalogue: CmsPosition[])
 	for (const { positionId, holder } of entries) {
 		const position = catalogue.find((p) => p.id === positionId);
 		const facility = position?.facility.id ?? OTHER;
-		const label = position ? (position.shortName ?? position.callsign) : positionId;
-		const line = `${escapeMentions(label)} - ${holder ? escapeMentions(holder) : 'Vacant'}`;
+		const label = position
+			? withoutFacility(position.shortName ?? position.callsign, facility)
+			: positionId;
+		const line = `${escapeMentions(label)} - ${holder ? holderLabel(holder) : 'Vacant'}`;
 		const lines = facilities.get(facility) ?? [];
 		lines.push({ callsign: position?.callsign ?? positionId, line });
 		facilities.set(facility, lines);
@@ -75,22 +102,20 @@ export function rosterSections(entries: RosterEntry[], catalogue: CmsPosition[])
 		});
 }
 
-function header(event: BriefingEvent, ping: string | null) {
+function header(event: BriefingEvent) {
 	const unix = Math.floor(event.startTime.getTime() / 1000);
 	// Brackets would end the link's text early
 	const name = escapeMentions(event.name).replace(/[[\]]/g, '\\$&');
-	return [
-		...(ping ? [ping] : []),
-		`# [${name}](<${event.url}>)`,
-		`Event starts at <t:${unix}:f> (<t:${unix}:R>)`
-	].join('\n');
+	return [`# [${name}](<${event.url}>)`, `Event starts at <t:${unix}:f> (<t:${unix}:R>)`].join(
+		'\n'
+	);
 }
 
 const join = (parts: string[]) => parts.filter(Boolean).join('\n\n');
 
-/** How long the post is before the manager types anything, with room for the role's ping. */
+/** How long the post is before the manager types anything. */
 export const fixedLength = (event: BriefingEvent, sections: string[]) =>
-	join([header(event, PING_PLACEHOLDER), sections.join('\n')]).length;
+	join([header(event), sections.join('\n')]).length;
 
 /** How long the post is with this briefing. The browser's counter and the server both use it. */
 export function briefingLength(fixed: number, text: string) {
@@ -119,13 +144,8 @@ function pack(lines: string[]) {
  * The post's messages: one, or when the roster no longer fits beside the briefing, the briefing
  * and then the roster in as many messages as it needs. `text` is the briefing as the manager typed it.
  */
-export function composeBriefing(
-	event: BriefingEvent,
-	roleId: string | null,
-	text: string,
-	sections: string[]
-): string[] {
-	const top = header(event, roleId ? `<@&${roleId}>` : null);
+export function composeBriefing(event: BriefingEvent, text: string, sections: string[]): string[] {
+	const top = header(event);
 	const briefing = cleanBriefing(text);
 	const whole = join([top, briefing, sections.join('\n')]);
 	if (whole.length <= DISCORD_LIMIT) return [whole];
