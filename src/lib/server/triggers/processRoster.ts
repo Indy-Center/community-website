@@ -38,6 +38,12 @@ export async function runProcessRoster({
 	]);
 }
 
+const NO_BOOKING_CLIENT = {
+	what: 'Connect to the booking system',
+	message:
+		"The Worker has no VATSIM_BOOKING_API_URL or VATSIM_BOOKING_API_KEY, so the bookings page is empty and the booking system isn't synced. Check the repo variable and secret, then redeploy."
+};
+
 async function refreshAndSync(
 	training: TrainingRoster,
 	db: Database,
@@ -71,9 +77,14 @@ async function refreshAndSync(
 		syncMemberships(db),
 		syncBookingSystem(bookings, db, restrictions)
 	]);
-	if (bookings && booking.status === 'fulfilled') {
-		await reportSyncProblems(larry, db, booking.value, now);
-	}
+	// No client means the Worker is missing the booking system's URL or key: bookings and the sync
+	// are off with nothing to fail, so say so rather than stay silent
+	const problems = !bookings
+		? [NO_BOOKING_CLIENT]
+		: booking.status === 'fulfilled'
+			? booking.value
+			: null;
+	if (problems) await reportSyncProblems(larry, db, problems, now);
 	if (memberships.status === 'rejected') throw memberships.reason;
 }
 

@@ -33,18 +33,19 @@ jobs:
           command: d1 migrations apply website-db --remote
 
       # The booking system's settings live only in GitHub (Settings, Secrets and variables,
-      # Actions): its base URL and the T2 restriction's ID are repo variables, its key a repo
-      # secret. The deploy hands them to the Worker. The T2 restriction's ID goes on the command
-      # line only once it is set: it can't exist before the first deploy (the Create the T2
-      # restriction workflow makes it), and wrangler-action fails on a listed var with no value.
+      # Actions): its base URL and the T2 and S-LC restrictions' IDs are repo variables, its key a
+      # repo secret. The deploy hands them to the Worker.
+      #
+      # Every var goes on the command line as --var, each only once it is set (a restriction's ID
+      # can't exist before the first deploy, and wrangler-action fails on a listed var with no
+      # value). Not through wrangler-action's `vars:` input: it adds those only when the command has
+      # no --var of its own, so the URL was silently dropped once a restriction ID was set.
       - name: Deploy
         uses: cloudflare/wrangler-action@v3
         env:
-          VATSIM_BOOKING_API_URL: ${{ vars.VATSIM_BOOKING_API_URL }}
           VATSIM_BOOKING_API_KEY: ${{ secrets.VATSIM_BOOKING_API_KEY }}
         with:
           apiToken: ${{ secrets.CLOUDFLARE_WORKERS_API_KEY }}
-          vars: VATSIM_BOOKING_API_URL
           secrets: VATSIM_BOOKING_API_KEY
           command: >-
-            deploy${{ vars.VATSIM_BOOKING_T2_RESTRICTION_ID && format(' --var VATSIM_BOOKING_T2_RESTRICTION_ID:{0}', vars.VATSIM_BOOKING_T2_RESTRICTION_ID) || '' }}${{ vars.VATSIM_BOOKING_S_LC_RESTRICTION_ID && format(' --var VATSIM_BOOKING_S_LC_RESTRICTION_ID:{0}', vars.VATSIM_BOOKING_S_LC_RESTRICTION_ID) || '' }}
+            deploy${{ vars.VATSIM_BOOKING_API_URL && format(' --var VATSIM_BOOKING_API_URL:{0}', vars.VATSIM_BOOKING_API_URL) || '' }}${{ vars.VATSIM_BOOKING_T2_RESTRICTION_ID && format(' --var VATSIM_BOOKING_T2_RESTRICTION_ID:{0}', vars.VATSIM_BOOKING_T2_RESTRICTION_ID) || '' }}${{ vars.VATSIM_BOOKING_S_LC_RESTRICTION_ID && format(' --var VATSIM_BOOKING_S_LC_RESTRICTION_ID:{0}', vars.VATSIM_BOOKING_S_LC_RESTRICTION_ID) || '' }}
