@@ -14,6 +14,7 @@
 	import PositionPicker from '$lib/components/bookings/PositionPicker.svelte';
 	import ControllerSearch from '$lib/components/feedback/ControllerSearch.svelte';
 	import {
+		Alert,
 		DateTimeInput,
 		Field,
 		getPositions,
@@ -284,6 +285,14 @@
 		>
 			{deleteError}
 		</div>
+	{/if}
+
+	<!-- An empty calendar would otherwise look like nobody has booked -->
+	{#if !data.bookingEnabled}
+		<Alert level="caution" title="Bookings can't be shown right now" class="mx-auto mb-6 max-w-4xl">
+			The site couldn't reach the booking system, so bookings may be missing here and booking is
+			off. Please try again later.
+		</Alert>
 	{/if}
 
 	<TimeZoneLine class="mb-2" />

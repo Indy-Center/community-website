@@ -33,7 +33,9 @@ export default {
 				restrictions: {
 					t2: env.VATSIM_BOOKING_T2_RESTRICTION_ID,
 					simpleLocal: env.VATSIM_BOOKING_S_LC_RESTRICTION_ID
-				}
+				},
+				larry: env.LARRY,
+				now: new Date(event.scheduledTime)
 			}),
 			runRemindBookings(env.LARRY, bookings, positions, new Date(event.scheduledTime))
 		]);

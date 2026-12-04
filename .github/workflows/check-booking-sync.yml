@@ -1,0 +1,115 @@
+name: Check the booking sync
+
+# Run by hand from the Actions tab. Reads only. Compares our roster copy (the site's database, read
+# with the deploy's Cloudflare token) with what the booking system holds (with our booking API
+# key): how many controllers are on each roster, and for T2 and S-LC, how many hold the roster
+# endorsement, how many the booking system has endorsed, and how many are missing either way.
+# The roster cron should keep these equal; a gap that stays says the cron's sync is failing.
+#
+# Counts only: this repository is public, and so are its run summaries and logs, so no CID or
+# name is printed.
+#
+# Needs the repo secret CLOUDFLARE_WORKERS_API_KEY (as the deploy), the repo variable
+# VATSIM_BOOKING_API_URL and secret VATSIM_BOOKING_API_KEY, and the restriction ID variables
+# VATSIM_BOOKING_T2_RESTRICTION_ID and VATSIM_BOOKING_S_LC_RESTRICTION_ID.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Read our roster copy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_KEY }}
+        run: |
+          set -euo pipefail
+          # Each rostered controller's CID and endorsement codes, kept on the runner, never printed
+          npx --yes wrangler@4 d1 execute website-db --remote --json \
+            --command "SELECT cid, endorsements FROM vatsim_controllers" > d1.json
+          jq '[.[0].results[] | {cid: (.cid | tonumber), endorsements: (.endorsements | fromjson)}]' \
+            d1.json > roster.json
+          echo "Read $(jq length roster.json) controllers from the roster copy"
+
+      - name: Read the booking system and compare
+        env:
+          API_URL: ${{ vars.VATSIM_BOOKING_API_URL }}
+          API_KEY: ${{ secrets.VATSIM_BOOKING_API_KEY }}
+          T2_ID: ${{ vars.VATSIM_BOOKING_T2_RESTRICTION_ID }}
+          S_LC_ID: ${{ vars.VATSIM_BOOKING_S_LC_RESTRICTION_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$API_URL" ] || [ -z "$API_KEY" ]; then
+            echo "::error::Set the VATSIM_BOOKING_API_URL repo variable and VATSIM_BOOKING_API_KEY repo secret first"
+            exit 1
+          fi
+          base="${API_URL%/}"
+
+          # GETs from the booking system into $1; fails the run, showing only the status, on anything
+          # but 2xx (the answer may carry CIDs)
+          get() {
+            local status
+            status=$(curl -sS -o "$1" -w '%{http_code}' -H "Authorization: Bearer $API_KEY" \
+              -H 'Accept: application/json' "$2")
+            if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
+              echo "::error::The booking system answered $status for ${2#"$base"}"
+              exit 1
+            fi
+          }
+
+          get members.json "$base/org/members"
+
+          {
+            echo "### Booking sync check"
+            echo
+            jq -rn --slurpfile ours roster.json --slurpfile theirs members.json '
+              ($ours[0] | map(.cid)) as $o | ($theirs[0].data // [] | map(.cid | tonumber)) as $t
+              | "| Roster | Count |", "| --- | --- |",
+                "| Our roster copy | \($o | length) |",
+                "| The booking system'"'"'s roster | \($t | length) |",
+                "| Ours missing from the booking system | \($o - $t | length) |",
+                "| On the booking system but not ours | \($t - $o | length) |"'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # One restriction: $1 its label, $2 the roster endorsement code, $3 its ID
+          compare() {
+            if [ -z "$3" ]; then
+              echo "**$1:** its restriction ID variable is not set, so the site doesn't sync it." >> "$GITHUB_STEP_SUMMARY"
+              echo >> "$GITHUB_STEP_SUMMARY"
+              return
+            fi
+            get endorsements.json "$base/org/restrictions/$3/endorsements"
+            jq -rn --arg label "$1" --arg code "$2" --arg id "$3" \
+              --slurpfile ours roster.json --slurpfile theirs members.json --slurpfile e endorsements.json '
+              ($ours[0] | map(select(.endorsements | index($code)) | .cid) | unique) as $h
+              | ($e[0].data // [] | map(.cid | tonumber)) as $g
+              | ($theirs[0].data // [] | map(.cid | tonumber)) as $t
+              | "| \($label) (restriction \($id)) | Count |", "| --- | --- |",
+                "| Hold `\($code)` on our roster | \($h | length) |",
+                "| Endorsed on the booking system | \($g | length) |",
+                "| Hold it but not endorsed | \($h - ($g | unique) | length) |",
+                "| Endorsed but don'"'"'t hold it | \(($g | unique) - $h | length) |",
+                "| Hold it but not on the booking system'"'"'s roster | \($h - $t | length) |",
+                ""' >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          compare T2 T2-CTR "$T2_ID"
+          compare S-LC S-LC "$S_LC_ID"
+
+          {
+            echo "This run read the booking system from GitHub. If it answered here but the site's"
+            echo "bookings page is empty, the booking system is refusing the site's Worker (rate"
+            echo "limit or blocking): #bookings-alerts shows the reason."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Done; see the run summary"
