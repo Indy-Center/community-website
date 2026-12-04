@@ -1,4 +1,6 @@
 import { syncBookingSystem, type BookingRestrictions } from '$lib/server/bookingRoster';
+import { reportSyncProblems } from '$lib/server/bookingSyncAlerts';
+import type { LarryBinding } from '$lib/server/larry';
 import type { Database } from '$lib/server/db';
 import type { BookingsClient } from '$lib/types/bookings';
 import { syncMemberships } from '$lib/server/membership';
@@ -18,32 +20,60 @@ export async function runProcessRoster({
 	training,
 	db,
 	bookings,
-	restrictions = {}
+	restrictions = {},
+	larry,
+	now = new Date()
 }: {
 	training: TrainingRoster;
 	db: Database;
 	bookings?: BookingsClient;
 	restrictions?: BookingRestrictions;
+	/** Where the booking sync's failures are posted (#bookings-alerts). */
+	larry?: LarryBinding;
+	now?: Date;
 }) {
-	await Promise.all([refreshAndSync(training, db, bookings, restrictions), syncStaffPocs(db)]);
+	await Promise.all([
+		refreshAndSync(training, db, bookings, restrictions, larry, now),
+		syncStaffPocs(db)
+	]);
 }
 
 async function refreshAndSync(
 	training: TrainingRoster,
 	db: Database,
 	bookings: BookingsClient | undefined,
-	restrictions: BookingRestrictions
+	restrictions: BookingRestrictions,
+	larry: LarryBinding | undefined,
+	now: Date
 ) {
 	if (!(await refreshRoster({ training, db }))) {
 		logger.warn('Skipping the membership and booking syncs: the roster copy was not refreshed');
+		// The booking system then goes stale, so the tech team hears of it (once, not every run)
+		if (bookings) {
+			await reportSyncProblems(
+				larry,
+				db,
+				[
+					{
+						what: 'Refresh the roster from the training app',
+						message:
+							"The training app couldn't be read, or answered with no members, so the booking system wasn't synced"
+					}
+				],
+				now
+			);
+		}
 		return;
 	}
 
 	// Independent, so a booking system failure never holds up memberships; failures still fail the run
-	const [memberships] = await Promise.allSettled([
+	const [memberships, booking] = await Promise.allSettled([
 		syncMemberships(db),
 		syncBookingSystem(bookings, db, restrictions)
 	]);
+	if (bookings && booking.status === 'fulfilled') {
+		await reportSyncProblems(larry, db, booking.value, now);
+	}
 	if (memberships.status === 'rejected') throw memberships.reason;
 }
 

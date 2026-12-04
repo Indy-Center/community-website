@@ -72,15 +72,18 @@ describe('syncBookingSystem roster', () => {
 		expect(client.grantEndorsement).toHaveBeenCalledWith(RESTRICTION, 1000001);
 	});
 
-	it('does not throw when the booking system refuses the roster', async () => {
+	it('reports, rather than throws, a refused roster', async () => {
 		const client = stubBookingsClient();
 		client.replaceMembers.mockRejectedValue(new Error('The booking system answered 503'));
 
-		await expect(syncBookingSystem(client, db, t2Only)).resolves.toBeUndefined();
+		await expect(syncBookingSystem(client, db, t2Only)).resolves.toContainEqual({
+			what: 'Update the booking system roster',
+			message: 'The booking system answered 503'
+		});
 	});
 
 	it('does nothing without the booking system', async () => {
-		await expect(syncBookingSystem(undefined, db, t2Only)).resolves.toBeUndefined();
+		await expect(syncBookingSystem(undefined, db, t2Only)).resolves.toEqual([]);
 		expect(vatusa.home).not.toHaveBeenCalled();
 	});
 });
@@ -199,5 +202,35 @@ describe('syncBookingSystem S-LC', () => {
 		await syncBookingSystem(client, db, { t2: RESTRICTION, simpleLocal: S_LC });
 
 		expect(client.grantEndorsement.mock.calls).toEqual([[RESTRICTION, 1000001]]);
+	});
+});
+
+describe('syncBookingSystem problems', () => {
+	it('reports each refused grant with its CID and reason, and a failed read', async () => {
+		const client = stubBookingsClient();
+		client.listEndorsements.mockImplementation(async (id: string) => {
+			if (id === S_LC) throw new Error('The booking system answered 403: Forbidden');
+			return [];
+		});
+		client.grantEndorsement.mockRejectedValue(new Error('CID is not on your roster'));
+
+		const problems = await syncBookingSystem(client, db, { t2: RESTRICTION, simpleLocal: S_LC });
+
+		expect(problems).toEqual([
+			{
+				what: `Read the S-LC endorsements (restriction ${S_LC})`,
+				message: 'The booking system answered 403: Forbidden'
+			},
+			{ what: 'Grant T2', cid: 1000001, message: 'CID is not on your roster' }
+		]);
+	});
+
+	it('reports nothing when everything goes through', async () => {
+		const client = stubBookingsClient({
+			members: inSync,
+			endorsements: [{ id: 'e1', cid: 1000001 }]
+		});
+
+		expect(await syncBookingSystem(client, db, t2Only)).toEqual([]);
 	});
 });

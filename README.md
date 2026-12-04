@@ -570,6 +570,19 @@ refresh, every five minutes:
   variable `VATSIM_BOOKING_S_LC_RESTRICTION_ID`. Towers are added or removed with
   `PUT /org/restrictions/40` and a new patterns list.
 
+**Failures go to `#bookings-alerts`.** Anything the sync can't do (a refused grant or revoke,
+a read or roster update the booking system turns down, or a roster refresh from the training app
+that fails and leaves the booking system unsynced) is posted there through Larry, with the
+booking system's reason and the CIDs it was for. The cron retries every five minutes, so the same
+problems are posted again only when they change, or once a day while they last; the last alert is
+kept in `booking_sync_alerts` (`src/lib/server/bookingSyncAlerts.ts`). A clean sync clears it.
+
+The **Check the booking sync** workflow (Actions tab, run by hand, read-only) compares our roster
+copy, read from D1 with the deploy's Cloudflare token, with the booking system's roster and its T2
+and S-LC endorsements, and counts the gaps either way. It shows counts only, since run summaries on
+this public repository are public. If it reaches the booking system but the site's bookings page
+says it can't, the booking system is refusing the Worker itself.
+
 Endorsements have no duration, so they last until revoked; the booking system only takes CIDs
 already on our roster there, which is why the roster goes first. The **List our booking
 restrictions** workflow (Actions tab, run by hand, read-only) lists every restriction we have, with
