@@ -353,6 +353,21 @@ describe('the booking system sync', () => {
 		);
 	});
 
+	it('posts when the Worker has no booking system settings, instead of staying silent', async () => {
+		const larry = fakeLarry();
+
+		await runProcessRoster({
+			training: fakeTraining(GOOD),
+			db,
+			larry: larry as unknown as LarryBinding
+		});
+
+		expect(larry.queued[0].embeds?.[0].fields?.[0]).toMatchObject({
+			name: 'Connect to the booking system',
+			value: expect.stringContaining('VATSIM_BOOKING_API_URL')
+		});
+	});
+
 	it('posts nothing when the sync goes through', async () => {
 		const larry = fakeLarry();
 

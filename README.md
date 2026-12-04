@@ -572,7 +572,8 @@ refresh, every five minutes:
 
 **Failures go to `#bookings-alerts`.** Anything the sync can't do (a refused grant or revoke,
 a read or roster update the booking system turns down, or a roster refresh from the training app
-that fails and leaves the booking system unsynced) is posted there through Larry, with the
+that fails and leaves the booking system unsynced, or a Worker deployed without the booking
+system's URL or key) is posted there through Larry, with the
 booking system's reason and the CIDs it was for. The cron retries every five minutes, so the same
 problems are posted again only when they change, or once a day while they last; the last alert is
 kept in `booking_sync_alerts` (`src/lib/server/bookingSyncAlerts.ts`). A clean sync clears it.
