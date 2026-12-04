@@ -1,7 +1,7 @@
-import { SIMPLE_LOCAL_CREDENTIAL, T2_ENDORSEMENT } from '$lib/config/bookings';
+import { SIMPLE_LOCAL_ENDORSEMENT, T2_ENDORSEMENT } from '$lib/config/bookings';
 import { ATC_RATINGS } from '$lib/config/ratings';
 import type { BookingMember, RestrictionEndorsement } from '$lib/types/bookings';
-import { isMentor, meetsRequirements } from '$lib/utils/bookings';
+import { isMentor } from '$lib/utils/bookings';
 
 // What the roster sync needs of each controller in the roster copy
 export type RosterController = {
@@ -59,19 +59,18 @@ export function rosterChanges(current: BookingMember[], wanted: BookingMember[])
 export const hasChanges = (changes: ReturnType<typeof rosterChanges>) =>
 	changes.added.length + changes.changed.length + changes.removed.length > 0;
 
+// Each restriction goes only to controllers whose roster endorsements list its credential right
+// now; a higher certification doesn't count.
+
 /** Holds T2-CTR: endorsed on the Indy Center (T2) restriction. */
 export const holdsT2 = (c: RosterController) => c.endorsements.includes(T2_ENDORSEMENT);
 
 /**
- * Holds S-LC, or a credential above it on the ladder (A-LC and up): endorsed on the S-LC
- * restriction, which lets an S1 book the simple towers the booking system would otherwise refuse.
+ * Holds S-LC: endorsed on the S-LC restriction, which lets an S1 book the simple towers the
+ * booking system would otherwise refuse.
  */
 export const holdsSimpleLocal = (c: RosterController) =>
-	meetsRequirements(
-		{ requiredCredentials: [{ anyOf: [SIMPLE_LOCAL_CREDENTIAL] }] },
-		c.certification,
-		c.endorsements
-	);
+	c.endorsements.includes(SIMPLE_LOCAL_ENDORSEMENT);
 
 /**
  * The grants and revokes that bring one restriction's endorsements in line with the roster: every

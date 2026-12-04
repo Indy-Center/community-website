@@ -41,7 +41,7 @@ const warnedUnset = new Set<string>();
  *   mentor flag. Only when something differs is the whole roster sent; the booking system removes
  *   anyone left out.
  * - **Restrictions.** Every rostered controller holding T2-CTR is endorsed on the Indy Center (T2)
- *   restriction, and every one holding S-LC or higher on the S-LC restriction; anyone else's
+ *   restriction, and every one holding S-LC on the S-LC restriction; anyone else's
  *   endorsement is revoked. Each is off while its setting is missing.
  *
  * Both compare what the booking system has with what it should have, so a failed run is put right

@@ -139,7 +139,7 @@ describe('syncBookingSystem T2', () => {
 
 describe('syncBookingSystem S-LC', () => {
 	beforeEach(async () => {
-		// An S1 with S-LC, and an S2 with A-LC: both may work the simple towers
+		// An S1 with S-LC, and an S2 with A-LC instead
 		await seedMember(db, {
 			cid: '1000003',
 			firstName: 'Casey',
@@ -156,20 +156,26 @@ describe('syncBookingSystem S-LC', () => {
 		});
 	});
 
-	it('grants S-LC holders and those above it, and revokes everyone else', async () => {
+	it('grants S-LC holders only, and revokes everyone else', async () => {
 		const client = stubBookingsClient();
 		client.listEndorsements.mockImplementation(async (id: string) =>
-			id === S_LC ? [{ id: 'e5', cid: 1000002 }] : []
+			id === S_LC
+				? [
+						{ id: 'e5', cid: 1000002 },
+						{ id: 'e6', cid: 1000004 }
+					]
+				: []
 		);
 
 		await syncBookingSystem(client, db, { simpleLocal: S_LC });
 
 		expect(client.listEndorsements).toHaveBeenCalledWith(S_LC);
-		expect(client.grantEndorsement.mock.calls).toEqual([
-			[S_LC, 1000003],
-			[S_LC, 1000004]
+		expect(client.grantEndorsement.mock.calls).toEqual([[S_LC, 1000003]]);
+		// The A-LC holder has no S-LC endorsement on the roster, so theirs goes too
+		expect(client.revokeEndorsement.mock.calls).toEqual([
+			[S_LC, 'e5'],
+			[S_LC, 'e6']
 		]);
-		expect(client.revokeEndorsement).toHaveBeenCalledWith(S_LC, 'e5');
 	});
 
 	it('keeps T2 and S-LC apart when both are set', async () => {
@@ -179,8 +185,7 @@ describe('syncBookingSystem S-LC', () => {
 
 		expect(client.grantEndorsement.mock.calls).toEqual([
 			[RESTRICTION, 1000001],
-			[S_LC, 1000003],
-			[S_LC, 1000004]
+			[S_LC, 1000003]
 		]);
 	});
 

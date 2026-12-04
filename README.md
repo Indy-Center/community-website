@@ -565,8 +565,8 @@ refresh, every five minutes:
   **Create the T2 restriction** workflow (Actions tab, run by hand; it uses the same repo variable `VATSIM_BOOKING_API_URL` and secret `VATSIM_BOOKING_API_KEY` as the deploy). Its run summary gives the ID, which goes in the repo variable `VATSIM_BOOKING_T2_RESTRICTION_ID`; T2 sync is off until it is set and the site redeployed.
 - **S-LC.** The booking system only checks VATSIM ratings, so it refuses an S1 a tower. Its S-LC
   restriction bridges an S1 to the simple towers in its patterns list. Every rostered controller
-  holding `S-LC`, or anything above it on the ladder (`A-LC` and up), is endorsed on it, and anyone
-  else's endorsement is revoked. The restriction already exists (ID `40`); its ID goes in the repo
+  whose roster endorsements include `S-LC` is endorsed on it, and anyone else's endorsement is
+  revoked, including controllers who moved up to `A-LC` or higher. The restriction already exists (ID `40`); its ID goes in the repo
   variable `VATSIM_BOOKING_S_LC_RESTRICTION_ID`. Towers are added or removed with
   `PUT /org/restrictions/40` and a new patterns list.
 

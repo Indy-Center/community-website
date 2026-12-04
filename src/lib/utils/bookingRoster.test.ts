@@ -145,13 +145,16 @@ describe('endorsementChanges', () => {
 });
 
 describe('holdsSimpleLocal', () => {
-	it('picks S-LC holders and anyone above it on the ladder', () => {
+	it('picks controllers whose roster endorsements include S-LC', () => {
 		expect(holdsSimpleLocal(controller({ cid: '1', endorsements: ['S-LC'] }))).toBe(true);
-		expect(holdsSimpleLocal(controller({ cid: '2', certification: 'A-LC' }))).toBe(true);
-		expect(holdsSimpleLocal(controller({ cid: '3', certification: 'T-RC' }))).toBe(true);
+		expect(
+			holdsSimpleLocal(controller({ cid: '2', certification: 'S-GC', endorsements: ['S-LC'] }))
+		).toBe(true);
 	});
 
-	it('leaves out ground-only controllers and those with nothing', () => {
+	it('leaves out higher certifications without S-LC, and everyone else', () => {
+		expect(holdsSimpleLocal(controller({ cid: '5', certification: 'A-LC' }))).toBe(false);
+		expect(holdsSimpleLocal(controller({ cid: '6', certification: 'T-RC' }))).toBe(false);
 		expect(holdsSimpleLocal(controller({ cid: '1', certification: 'A-GC' }))).toBe(false);
 		expect(holdsSimpleLocal(controller({ cid: '2', certification: 'S-GC' }))).toBe(false);
 		expect(holdsSimpleLocal(controller({ cid: '3', endorsements: ['T2-CTR'] }))).toBe(false);
