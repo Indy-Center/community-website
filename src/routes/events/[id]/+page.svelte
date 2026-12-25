@@ -57,8 +57,19 @@
 	let requestError = $state('');
 	const refusal = (data?: Record<string, unknown>) =>
 		typeof data?.error === 'string' ? data.error : 'Something went wrong. Please try again.';
-	// Managers are warned of an event so long its times may be mistyped
-	const longHours = $derived(longEventHours(event.startTime, event.endTime));
+	// Managers are warned when one controller would work a position too long: one with no shifts, on a
+	// long event. Split into shifts, an event can run as long as it likes.
+	const longHours = $derived(
+		supportsRosters(event.type) && event.rosterType !== 'none'
+			? Math.max(
+					0,
+					...event.positions.map((slot) => {
+						const { startTime, endTime } = slotHours(slot, event);
+						return longEventHours(startTime, endTime) ?? 0;
+					})
+				)
+			: 0
+	);
 
 	// Check if user has controller membership (for position sign-ups)
 	const hasControllerAccess = $derived(user?.membership === 'controller');
@@ -415,11 +426,12 @@
 		</div>
 	</div>
 
-	{#if canManageEvents(data?.roles) && (longHours || data.bookingProblems.length > 0)}
+	{#if canManageEvents(data?.roles) && (longHours > 0 || data.bookingProblems.length > 0)}
 		<div class="mb-8 flex flex-col gap-4">
-			{#if longHours}
-				<Alert level="caution" title="This event runs {longHours} hours">
-					That's more than {LONG_EVENT_HOURS} hours. Check its start and end times.
+			{#if longHours > 0}
+				<Alert level="caution" title="Some positions run {longHours} hours">
+					That's more than {LONG_EVENT_HOURS} hours for one controller. Split them into shifts on Edit
+					Positions, or check the event's start and end times.
 				</Alert>
 			{/if}
 			<BookingProblems
