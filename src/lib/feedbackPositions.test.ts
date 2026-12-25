@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { cmsPosition } from '$lib/testing/bookings';
-import { feedbackPositions, searchFeedbackPositions } from './feedbackPositions';
+import type { VnasController } from '$lib/types/vnas';
+import {
+	feedbackPositions,
+	onlineFeedbackPositions,
+	searchFeedbackPositions
+} from './feedbackPositions';
 
 const catalogue = [
 	cmsPosition('IND_E_APP', { radioName: 'Indianapolis Approach', frequency: 124950000 }),
@@ -28,6 +33,19 @@ describe('the positions on the feedback form', () => {
 		'finds Indianapolis Approach by "%s"',
 		(query) => expect(search(query)).toEqual(['Indianapolis Approach'])
 	);
+
+	it('gives the position each controller online is on, leaving out any the form does not list', () => {
+		const online = (cid: string, primaryPositionId: string) =>
+			({ primaryPositionId, vatsimData: { cid } }) as VnasController;
+		const controllers = [
+			online('1000001', 'vnas-IND_F_APP'),
+			online('1000002', 'vnas-ZID_TMU'),
+			online('1000003', 'vnas-unknown')
+		];
+		expect(onlineFeedbackPositions(controllers, catalogue)).toEqual({
+			'1000001': 'Indianapolis Approach'
+		});
+	});
 
 	it('lists everything before anything is typed, and nothing for no match', () => {
 		expect(search(' ')).toHaveLength(3);

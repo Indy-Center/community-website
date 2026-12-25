@@ -18,7 +18,11 @@
 	>
 		<div class="flex flex-col items-center justify-center gap-4 px-8 py-6">
 			{#if data.user}
-				<FeedbackForm data={data.form} controllers={data.controllers} />
+				<FeedbackForm
+					data={data.form}
+					controllers={data.controllers}
+					onlinePositions={data.onlinePositions}
+				/>
 			{:else}
 				<div class="text-gray-400">You must connect your VATSIM account to submit feedback.</div>
 

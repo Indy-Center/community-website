@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChannelSend } from '@indy-center/indy-larry-worker';
 import type { Database } from '$lib/server/db';
 import { expectNothingPrivate, seedMember, testDb } from '$lib/testing/db';
@@ -7,9 +7,17 @@ import { callLoad } from '$lib/testing/site';
 import { LarryChannel } from '$lib/server/larry';
 import { actions, load } from './+page.server';
 
+const vnas = vi.hoisted(() => ({ fetchControllers: vi.fn() }));
+vi.mock('$lib/server/vatsim/vnasDataClient', () => vnas);
+
+const catalogue = [cmsPosition('IND_F_APP', { radioName: 'Indianapolis Approach' })];
+
 let db: Database;
 
 beforeEach(async () => {
+	vnas.fetchControllers.mockResolvedValue([
+		{ primaryPositionId: 'vnas-IND_F_APP', vatsimData: { cid: '1000001' } }
+	]);
 	db = await testDb();
 	await seedMember(db, {
 		cid: '1000001',
@@ -35,7 +43,7 @@ beforeEach(async () => {
 function visit(cid?: string) {
 	const path = cid ? `/feedback/${cid}` : '/feedback';
 	return callLoad(load, {
-		locals: { db, roles: [] },
+		locals: { db, roles: [], positions: async () => catalogue },
 		params: cid ? { cid } : {},
 		url: new URL(path, 'https://flyindycenter.com')
 	});
@@ -90,14 +98,25 @@ describe('/feedback', () => {
 		expect(form.data.controllerId).toBe('user-jane');
 	});
 
+	it('fills in the position the linked controller is on now, and none for one offline', async () => {
+		expect((await visit('1000001')).form.data.position).toBe('Indianapolis Approach');
+		expect((await visit('1000002')).form.data.position).toBe('');
+		expect((await visit()).onlinePositions).toEqual({ '1000001': 'Indianapolis Approach' });
+	});
+
+	it('still opens, with no position filled in, when vNAS is down', async () => {
+		vnas.fetchControllers.mockRejectedValue(new Error('HTTP 504'));
+
+		const { form } = await visit('1000001');
+		expect(form.data).toMatchObject({ controllerId: 'user-jane', position: '' });
+	});
+
 	it("sends no controller's email or Connect record to a visitor", async () => {
 		expectNothingPrivate(await visit());
 	});
 });
 
 describe('submitting feedback', () => {
-	const catalogue = [cmsPosition('IND_F_APP', { radioName: 'Indianapolis Approach' })];
-
 	async function submit(fields: Record<string, string>, positions = catalogue) {
 		const queued: ChannelSend[] = [];
 		const user = await db.query.usersTable.findFirst({

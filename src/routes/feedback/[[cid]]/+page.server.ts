@@ -7,32 +7,61 @@ import { eq } from 'drizzle-orm';
 import { usersTable } from '$lib/db/schema/users.js';
 import { enqueueWithLarry, newFeedbackAlert } from '$lib/server/discord';
 import { fetchAlertPeople } from '$lib/server/feedback';
-import { feedbackPositions } from '$lib/feedbackPositions';
+import { feedbackPositions, onlineFeedbackPositions } from '$lib/feedbackPositions';
 import { logger } from '$lib/server/logger';
+import { fetchControllers } from '$lib/server/vatsim/vnasDataClient';
+import type { VnasController } from '$lib/types/vnas';
 import { pickableShownMember, pickableShownMemberQuery } from '$lib/members';
 
-export const load = async ({ locals, params, url }) => {
-	const form = await superValidate(zod4(feedbackSchema));
+/** How long the page waits for vNAS, which only saves the pilot choosing the position. */
+const VNAS_WAIT_MS = 3_000;
 
+/** Who is online, or nobody when vNAS fails or is slow: the pilot then chooses the position. */
+async function fetchOnline(): Promise<VnasController[]> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			fetchControllers(),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new Error('vNAS was too slow')), VNAS_WAIT_MS);
+			})
+		]);
+	} catch (error) {
+		logger.warn('Could not read who is online for the feedback form', error);
+		return [];
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+export const load = async ({ locals, params, url }) => {
 	// Page data goes to every visitor's browser: only what the controller picker shows and searches
-	const controllers = (
-		await locals.db.query.usersTable.findMany({
+	const [form, members, online, catalogue] = await Promise.all([
+		superValidate(zod4(feedbackSchema)),
+		locals.db.query.usersTable.findMany({
 			where: eq(usersTable.membership, 'controller'),
 			...pickableShownMemberQuery
-		})
-	)
-		.map(pickableShownMember)
-		.sort((a, b) => a.name.localeCompare(b.name));
+		}),
+		fetchOnline(),
+		locals.positions()
+	]);
+	const controllers = members.map(pickableShownMember).sort((a, b) => a.name.localeCompare(b.name));
+
+	const onlinePositions = onlineFeedbackPositions(online, catalogue);
 
 	// /feedback/<cid> links pre-select that controller so they can share their own feedback link
 	if (params.cid) {
 		const controller = controllers.find((c) => c.cid === params.cid);
-		if (controller) form.data.controllerId = controller.id;
+		if (controller) {
+			form.data.controllerId = controller.id;
+			form.data.position = onlinePositions[controller.cid] ?? '';
+		}
 	}
 
 	return {
 		form,
 		controllers,
+		onlinePositions,
 		user: locals.user
 	};
 };

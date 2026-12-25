@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { superForm } from 'sveltekit-superforms';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import { Combobox, getPositions } from '@indy-center/centerline-svelte';
@@ -14,10 +15,13 @@
 
 	const {
 		data,
-		controllers
+		controllers,
+		onlinePositions
 	}: {
 		data: SuperValidated<Infer<typeof feedbackSchema>>;
 		controllers: PickableShownMember[];
+		/** The position each controller online is on, by CID. */
+		onlinePositions: Record<string, string>;
 	} = $props();
 
 	const { form, errors, enhance, constraints, message } = superForm(data);
@@ -29,11 +33,21 @@
 		return (query: string) => searchFeedbackPositions(all, query);
 	});
 
+	const selectedCid = $derived(controllers.find((c) => c.id === $form.controllerId)?.cid);
+	// Choosing a controller who is online fills in their position. One the pilot chose is kept.
+	let filledIn = data.data.position;
+	$effect(() => {
+		const position = (selectedCid && onlinePositions[selectedCid]) || '';
+		untrack(() => {
+			if ($form.position && $form.position !== filledIn) return;
+			$form.position = filledIn = position;
+		});
+	});
+
 	// Keep the URL in sync as /feedback/<cid> so the link for the selected controller can be copied
 	$effect(() => {
-		const cid = controllers.find((c) => c.id === $form.controllerId)?.cid;
-		if (cid && page.url.pathname !== `/feedback/${cid}`) {
-			replaceState(`/feedback/${cid}`, page.state);
+		if (selectedCid && page.url.pathname !== `/feedback/${selectedCid}`) {
+			replaceState(`/feedback/${selectedCid}`, page.state);
 		}
 	});
 </script>

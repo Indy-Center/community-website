@@ -1,4 +1,5 @@
 import type { CmsPosition } from '$lib/types/bookings';
+import type { VnasController } from '$lib/types/vnas';
 
 /** A position as a pilot knows it, to pick on the feedback form. */
 export type FeedbackPosition = {
@@ -32,6 +33,25 @@ export function feedbackPositions(positions: readonly CmsPosition[]): FeedbackPo
 			return { radioName, terms: terms.join(' ').toLowerCase() };
 		})
 		.sort((a, b) => a.radioName.localeCompare(b.radioName));
+}
+
+/**
+ * The position each controller online is on, by CID, as the form lists it. Found by its vNAS id.
+ * Someone on a position the form doesn't list is left out.
+ */
+export function onlineFeedbackPositions(
+	controllers: readonly VnasController[],
+	catalogue: readonly CmsPosition[]
+): Record<string, string> {
+	const listed = new Set(feedbackPositions(catalogue).map((p) => p.radioName));
+	return Object.fromEntries(
+		controllers.flatMap((controller) => {
+			const position = catalogue.find((p) => p.id === controller.primaryPositionId);
+			return position && listed.has(position.radioName)
+				? [[String(controller.vatsimData.cid), position.radioName]]
+				: [];
+		})
+	);
 }
 
 /** The positions with every word typed: "indy app", "IND_F_APP", "124.95". */
