@@ -247,6 +247,15 @@ noted in the log and shown to the reviewer. Larry's deploy needs these in `SEND_
 | `senior-staff-alerts` | New feedback, and follow ups to work           |
 | `controller-feedback` | Feedback published as identified, without CIDs |
 
+## Event sign-up
+
+Only a rostered controller holding a certification or endorsement can sign up for, or request, an
+event position. On an open roster they can take only positions they're certified for, by the same
+rules as `/bookings`; while the CMS positions can't be read, nobody can sign up. Nobody can take a
+position someone else holds, or a second one on the same event. Controllers can give up their own
+position; both close 24 hours before the event. Only event managers can assign or remove anyone
+else, from the roster page. The rules are in `src/lib/utils/eventSignUp.ts`.
+
 ## Event briefings
 
 Event managers get a **Send briefing** button on an event with a roster. Larry posts the briefing

@@ -32,6 +32,11 @@
 
 	let positionRequestModal: Modal | null = $state(null);
 	let briefingOpen = $state(false);
+	// Why the server refused a sign-up (or giving one up) or a position request
+	let signUpError = $state('');
+	let requestError = $state('');
+	const refusal = (data?: Record<string, unknown>) =>
+		typeof data?.error === 'string' ? data.error : 'Something went wrong. Please try again.';
 	// Managers are warned of an event so long its times may be mistyped
 	const longHours = $derived(longEventHours(event.startTime, event.endTime));
 
@@ -302,6 +307,11 @@
 					<!-- Published Roster -->
 					{#if event.positions && event.positions.length > 0}
 						<div class="p-6">
+							{#if signUpError}
+								<div class="mb-6">
+									<Alert level="danger" title="Your sign-up wasn't changed">{signUpError}</Alert>
+								</div>
+							{/if}
 							{#each groupPositionsByFacility(event.positions) as facilityGroup}
 								<div class="mb-6 last:mb-0">
 									<!-- Facility Header -->
@@ -338,9 +348,12 @@
 																method="POST"
 																action="?/unassignFromPosition"
 																use:enhance={() => {
+																	signUpError = '';
 																	return async ({ result }) => {
 																		if (result.type === 'success') {
 																			window.location.reload();
+																		} else if (result.type === 'failure') {
+																			signUpError = refusal(result.data);
 																		}
 																	};
 																}}
@@ -348,6 +361,7 @@
 																<input type="hidden" name="position" value={position.position} />
 																<button
 																	type="submit"
+																	aria-label="Give up this position"
 																	class="rounded border border-red-500/30 bg-red-500/20 px-3 py-1 text-xs text-red-300 hover:bg-red-500/30"
 																>
 																	<IconClose class="h-3 w-3" />
@@ -355,27 +369,34 @@
 															</form>
 														{/if}
 													{:else if hasControllerAccess && !isSignupProhibited && event.rosterType === 'open' && !isSignUpClosed(event) && !userAlreadyAssignedToPosition(user?.id)}
-														<!-- Open position for sign-up -->
-														<form
-															method="POST"
-															action="?/signUpForPosition"
-															use:enhance={() => {
-																return async ({ result }) => {
-																	if (result.type === 'success') {
-																		window.location.reload();
-																	}
-																};
-															}}
-														>
-															<input type="hidden" name="position" value={position.position} />
-															<button
-																type="submit"
-																class="rounded border border-sky-500/30 bg-sky-500/20 px-4 py-2 text-sm font-medium text-sky-300 hover:bg-sky-500/30"
+														{#if data.certifiedPositions.includes(position.position)}
+															<!-- Open position for sign-up -->
+															<form
+																method="POST"
+																action="?/signUpForPosition"
+																use:enhance={() => {
+																	signUpError = '';
+																	return async ({ result }) => {
+																		if (result.type === 'success') {
+																			window.location.reload();
+																		} else if (result.type === 'failure') {
+																			signUpError = refusal(result.data);
+																		}
+																	};
+																}}
 															>
-																<IconPlus class="mr-1 inline h-4 w-4" />
-																Sign Up
-															</button>
-														</form>
+																<input type="hidden" name="position" value={position.position} />
+																<button
+																	type="submit"
+																	class="rounded border border-sky-500/30 bg-sky-500/20 px-4 py-2 text-sm font-medium text-sky-300 hover:bg-sky-500/30"
+																>
+																	<IconPlus class="mr-1 inline h-4 w-4" />
+																	Sign Up
+																</button>
+															</form>
+														{:else}
+															<div class="text-sm text-slate-400">Not certified</div>
+														{/if}
 													{:else}
 														<!-- Position unassigned, no access or assigned roster -->
 														<div class="text-sm text-slate-500">Unassigned</div>
@@ -394,7 +415,7 @@
 					{/if}
 					<!-- Assigned Roster (not released yet) -->
 				{:else if event.rosterType === 'assigned'}
-					{#if hasControllerAccess}
+					{#if data.canRequest}
 						<!-- Request submission section for controllers -->
 						<div class="p-8 text-center">
 							{#if event.positionRequests && event.positionRequests.some((req) => req.userId === userId)}
@@ -454,7 +475,7 @@
 						<!-- No controller access -->
 						<div class="p-8 text-center">
 							<div class="text-slate-400">
-								Position requests are available for controllers only.
+								Position requests are available for certified controllers only.
 							</div>
 						</div>
 					{/if}
@@ -490,15 +511,23 @@
 			method="POST"
 			action="?/requestPosition"
 			use:enhance={() => {
+				requestError = '';
 				return async ({ result }) => {
 					if (result.type === 'success') {
 						positionRequestModal?.close();
 						window.location.reload();
+					} else if (result.type === 'failure') {
+						requestError = refusal(result.data);
 					}
 				};
 			}}
 		>
 			<div class="px-6 py-4">
+				{#if requestError}
+					<div class="mb-4">
+						<Alert level="danger" title="Your request wasn't sent">{requestError}</Alert>
+					</div>
+				{/if}
 				<div>
 					<label for="comments" class="mb-3 block text-sm font-semibold text-white">
 						Comments <span class="font-normal text-slate-400">(Optional)</span>
