@@ -7,11 +7,11 @@ export function isSignUpClosed(event?: Event) {
 	const closeTime = subHours(event.startTime, 24);
 
 	return (
-		// Sign ups close 24 hours before the event start time
-		isAfter(new Date(), closeTime) &&
 		// Only open rosters allow sign up
-		event.rosterType === 'open' &&
+		event.rosterType !== 'open' ||
 		// The roster must be released
-		event.isRosterPublished
+		!event.isRosterPublished ||
+		// Sign ups close 24 hours before the event start time
+		isAfter(new Date(), closeTime)
 	);
 }

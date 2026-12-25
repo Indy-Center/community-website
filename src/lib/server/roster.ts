@@ -79,6 +79,18 @@ export function readAvailableCredentials(db: Database): Promise<AvailableCredent
 /** What one controller holds: their certification's code (or null) and endorsements' codes. */
 export type HeldCredentials = { certification: string | null; endorsements: string[] };
 
+/** One CID's credentials from the roster copy, or null when they aren't on the controller roster. */
+export async function readHeldCredentials(
+	db: Database,
+	cid: string
+): Promise<HeldCredentials | null> {
+	const held = await db.query.vatsimControllersTable.findFirst({
+		where: eq(vatsimControllersTable.cid, cid),
+		columns: { certification: true, endorsements: true }
+	});
+	return held ?? null;
+}
+
 /**
  * One CID's credentials from the roster copy, with the available credentials to name them.
  * `held` is null when the CID isn't on the controller roster.
@@ -88,11 +100,8 @@ export async function readMemberCredentials(
 	cid: string
 ): Promise<{ held: HeldCredentials | null; credentials: AvailableCredential[] }> {
 	const [held, credentials] = await Promise.all([
-		db.query.vatsimControllersTable.findFirst({
-			where: eq(vatsimControllersTable.cid, cid),
-			columns: { certification: true, endorsements: true }
-		}),
+		readHeldCredentials(db, cid),
 		readAvailableCredentials(db)
 	]);
-	return { held: held ?? null, credentials };
+	return { held, credentials };
 }

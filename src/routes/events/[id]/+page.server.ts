@@ -4,12 +4,14 @@ import {
 	eventPositionsTable,
 	eventPositionRequestsTable
 } from '$lib/db/schema/events';
-import { and, eq, not } from 'drizzle-orm';
+import { and, eq, isNull, not, notExists } from 'drizzle-orm';
 import { redirect, fail } from '@sveltejs/kit';
 import { canManage, canManageEvents, isEventSignupProhibited, Role } from '$lib/utils/permissions';
 import { fetchArtccInformation } from '$lib/server/vatsim/vnasDataClient.js';
 import { isBefore, subHours } from 'date-fns';
 import { isSignUpClosed } from '$lib/utils/events';
+import { canWorkEvents, certifiedPositionIds } from '$lib/utils/eventSignUp';
+import { readHeldCredentials } from '$lib/server/roster';
 import { logger } from '$lib/server/logger';
 import { superValidate } from 'sveltekit-superforms';
 import { zod4 } from 'sveltekit-superforms/adapters';
@@ -42,7 +44,7 @@ import {
 
 export const load = async ({ locals, params, url }) => {
 	const manager = canManageEvents(locals.roles);
-	const [found, sentBriefing, catalogue, bookingProblems] = await Promise.all([
+	const [found, sentBriefing, catalogue, bookingProblems, held] = await Promise.all([
 		locals.db.query.eventsTable.findFirst({
 			where: eq(eventsTable.id, params.id),
 			with: {
@@ -61,9 +63,11 @@ export const load = async ({ locals, params, url }) => {
 					where: eq(eventBriefingsTable.eventId, params.id)
 				})
 			: undefined,
-		manager ? locals.positions() : [],
+		// For the briefing, and for which positions the visitor is certified on
+		manager || locals.user ? locals.positions() : [],
 		// What the booking system refused, for managers to pass on to the tech team
-		manager ? readBookingProblems(locals.db, params.id) : []
+		manager ? readBookingProblems(locals.db, params.id) : [],
+		locals.user ? readHeldCredentials(locals.db, locals.user.cid) : null
 	]);
 
 	if (!found) {
@@ -113,8 +117,16 @@ export const load = async ({ locals, params, url }) => {
 			}
 		: null;
 
+	// Which positions the visitor may take; the actions below check again
+	const canRequest = canWorkEvents(locals.user?.membership, held);
+	const certified = new Set(canRequest ? certifiedPositionIds(catalogue, held!) : []);
+
 	return {
 		event,
+		canRequest,
+		certifiedPositions: event.positions
+			.map(({ position }) => position)
+			.filter((position) => certified.has(position)),
 		briefing,
 		bookingProblems,
 		artccInformation,
@@ -122,6 +134,8 @@ export const load = async ({ locals, params, url }) => {
 		userId: locals.session?.userId
 	};
 };
+
+const NOT_CERTIFIED = 'Only rostered controllers with a certification can take event positions';
 
 const signUpForPositionSchema = z.object({
 	position: z.string().min(1)
@@ -289,16 +303,38 @@ export const actions = {
 			return fail(400, { error: 'Event roster is not available for sign-up', form });
 		}
 
-		const previous = await locals.db.query.eventPositionsTable.findFirst({
-			where: and(
-				eq(eventPositionsTable.position, form.data.position),
-				eq(eventPositionsTable.eventId, params.id)
-			),
-			columns: { userId: true }
-		});
+		const [held, catalogue] = await Promise.all([
+			locals.user ? readHeldCredentials(locals.db, locals.user.cid) : null,
+			locals.positions()
+		]);
 
-		// Update the position assignment
-		await locals.db
+		if (!canWorkEvents(locals.user?.membership, held)) {
+			return fail(403, { error: NOT_CERTIFIED, form });
+		}
+		if (catalogue.length === 0) {
+			return fail(503, {
+				error: "We couldn't check your certifications right now. Please try again later.",
+				form
+			});
+		}
+		if (!certifiedPositionIds(catalogue, held).includes(form.data.position)) {
+			return fail(403, { error: "You aren't certified for this position", form });
+		}
+
+		// The member's positions on this event: they may hold only one
+		const theirs = locals.db
+			.select({ position: eventPositionsTable.position })
+			.from(eventPositionsTable)
+			.where(
+				and(
+					eq(eventPositionsTable.eventId, params.id),
+					eq(eventPositionsTable.userId, locals.session.userId)
+				)
+			);
+
+		// Take the position only if nobody holds it and they hold no other, checked in the update
+		// itself so sign-ups at the same moment can't get around either
+		const taken = await locals.db
 			.update(eventPositionsTable)
 			.set({
 				userId: locals.session.userId,
@@ -307,11 +343,23 @@ export const actions = {
 			.where(
 				and(
 					eq(eventPositionsTable.position, form.data.position),
-					eq(eventPositionsTable.eventId, params.id)
+					eq(eventPositionsTable.eventId, params.id),
+					isNull(eventPositionsTable.userId),
+					notExists(theirs)
 				)
-			);
+			)
+			.returning({ position: eventPositionsTable.position });
+		if (taken.length === 0) {
+			const holdsOne = (await theirs).length > 0;
+			return fail(409, {
+				error: holdsOne
+					? 'You already have a position for this event'
+					: "That position isn't open any more",
+				form
+			});
+		}
 
-		const change = { previousUserId: previous?.userId, userId: locals.session.userId };
+		const change = { previousUserId: null, userId: locals.session.userId };
 		await logPositionChange(locals.db, params.id, form.data.position, {
 			...change,
 			byUserId: locals.session.userId
@@ -334,6 +382,7 @@ export const actions = {
 		return { success: true };
 	},
 
+	// Members give up only their own position; event managers remove others on the roster page
 	unassignFromPosition: async ({ locals, request, params, platform, url }) => {
 		if (!locals.session?.userId) {
 			return redirect(302, '/auth/login');
@@ -345,19 +394,14 @@ export const actions = {
 			return fail(400, { form });
 		}
 
-		const [event, previous] = await Promise.all([
-			locals.db.query.eventsTable.findFirst({ where: eq(eventsTable.id, params.id) }),
-			locals.db.query.eventPositionsTable.findFirst({
-				where: and(
-					eq(eventPositionsTable.position, form.data.position),
-					eq(eventPositionsTable.eventId, params.id)
-				),
-				columns: { userId: true }
-			})
-		]);
+		const event = await locals.db.query.eventsTable.findFirst({
+			where: eq(eventsTable.id, params.id)
+		});
+		if (!event || isSignUpClosed(event)) {
+			return fail(400, { error: 'Sign-up for this event is closed', form });
+		}
 
-		// Update the position to unassign
-		await locals.db
+		const released = await locals.db
 			.update(eventPositionsTable)
 			.set({
 				userId: null,
@@ -366,26 +410,29 @@ export const actions = {
 			.where(
 				and(
 					eq(eventPositionsTable.position, form.data.position),
-					eq(eventPositionsTable.eventId, params.id)
+					eq(eventPositionsTable.eventId, params.id),
+					eq(eventPositionsTable.userId, locals.session.userId)
 				)
-			);
+			)
+			.returning({ position: eventPositionsTable.position });
+		if (released.length === 0) {
+			return fail(403, { error: "You don't hold this position", form });
+		}
 
-		const change = { previousUserId: previous?.userId, userId: null };
+		const change = { previousUserId: locals.session.userId, userId: null };
 		await logPositionChange(locals.db, params.id, form.data.position, {
 			...change,
 			byUserId: locals.session.userId
 		});
 
-		if (event) {
-			await syncAssignment(
-				locals.bookings,
-				locals.db,
-				event,
-				form.data.position,
-				change,
-				alertsFor(platform, url)
-			);
-		}
+		await syncAssignment(
+			locals.bookings,
+			locals.db,
+			event,
+			form.data.position,
+			change,
+			alertsFor(platform, url)
+		);
 
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);
 
@@ -401,6 +448,11 @@ export const actions = {
 
 		if (!form.valid) {
 			return fail(400, { form });
+		}
+
+		const held = locals.user ? await readHeldCredentials(locals.db, locals.user.cid) : null;
+		if (!canWorkEvents(locals.user?.membership, held)) {
+			return fail(403, { error: NOT_CERTIFIED, form });
 		}
 
 		// Check if event exists and is assigned roster type
