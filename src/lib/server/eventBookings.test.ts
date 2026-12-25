@@ -52,6 +52,14 @@ vi.mock('$lib/server/vatsim/vnasDataClient', () => ({
 const HOUR = 3600000;
 const EVENT_ID = 'event-1';
 
+// A position held for the whole event, with no shifts
+const whole = (position: string) => ({
+	position,
+	shiftId: null,
+	shiftStart: null,
+	shiftEnd: null
+});
+
 const stubClient = () => stubBookingsClient() satisfies BookingsClient;
 
 let db: Database;
@@ -141,7 +149,7 @@ describe('syncAssignment', () => {
 		const client = stubClient();
 		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
 
-		await syncAssignment(client, db, event, 'pos-twr', {
+		await syncAssignment(client, db, event, whole('pos-twr'), {
 			previousUserId: null,
 			userId: 'user-jane'
 		});
@@ -161,7 +169,7 @@ describe('syncAssignment', () => {
 		const client = stubClient();
 		const event = await makeEvent({}, { 'pos-tmu': 'user-jane' });
 
-		await syncAssignment(client, db, event, 'pos-tmu', { userId: 'user-jane' });
+		await syncAssignment(client, db, event, whole('pos-tmu'), { userId: 'user-jane' });
 
 		expect(client.createBooking).toHaveBeenCalledWith(
 			expect.objectContaining({ cid: 1000001, callsign: 'ZID_TMU', type: 'event' })
@@ -172,7 +180,7 @@ describe('syncAssignment', () => {
 		const client = stubClient();
 		const event = await makeEvent({}, { 'pos-twr': 'user-alex' });
 
-		await syncAssignment(client, db, event, 'pos-twr', {
+		await syncAssignment(client, db, event, whole('pos-twr'), {
 			previousUserId: 'user-jane',
 			userId: 'user-alex'
 		});
@@ -189,7 +197,7 @@ describe('syncAssignment', () => {
 		const client = stubClient();
 		const event = await makeEvent({}, { 'pos-twr': null });
 
-		await syncAssignment(client, db, event, 'pos-twr', {
+		await syncAssignment(client, db, event, whole('pos-twr'), {
 			previousUserId: 'user-jane',
 			userId: null
 		});
@@ -202,8 +210,8 @@ describe('syncAssignment', () => {
 		const client = stubClient();
 		const draft = await makeEvent({ rosterType: 'assigned', isRosterPublished: false });
 
-		await syncAssignment(client, db, draft, 'pos-twr', { userId: 'user-jane' });
-		await syncAssignment(client, db, { ...draft, isRosterPublished: true }, 'pos-twr', {
+		await syncAssignment(client, db, draft, whole('pos-twr'), { userId: 'user-jane' });
+		await syncAssignment(client, db, { ...draft, isRosterPublished: true }, whole('pos-twr'), {
 			previousUserId: 'user-jane',
 			userId: 'user-jane'
 		});
@@ -216,7 +224,7 @@ describe('syncAssignment', () => {
 		const client = stubClient();
 		const event = await makeEvent({}, { 'pos-gone': 'user-jane' });
 
-		await syncAssignment(client, db, event, 'pos-gone', { userId: 'user-jane' });
+		await syncAssignment(client, db, event, whole('pos-gone'), { userId: 'user-jane' });
 
 		expect(client.createBooking).not.toHaveBeenCalled();
 		expect(await readBookingProblems(db, EVENT_ID)).toMatchObject([
@@ -230,10 +238,10 @@ describe('syncAssignment', () => {
 		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
 
 		await expect(
-			syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' })
+			syncAssignment(client, db, event, whole('pos-twr'), { userId: 'user-jane' })
 		).resolves.toBeUndefined();
 		await expect(
-			syncAssignment(undefined, db, event, 'pos-twr', { userId: 'user-jane' })
+			syncAssignment(undefined, db, event, whole('pos-twr'), { userId: 'user-jane' })
 		).resolves.toBeUndefined();
 	});
 });
@@ -246,7 +254,7 @@ describe('booking problems', () => {
 		);
 		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
 
-		await syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' });
+		await syncAssignment(client, db, event, whole('pos-twr'), { userId: 'user-jane' });
 
 		expect(await readBookingProblems(db, EVENT_ID)).toMatchObject([
 			{
@@ -264,8 +272,8 @@ describe('booking problems', () => {
 		client.createBooking.mockRejectedValueOnce(new Error('booking system down'));
 		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
 
-		await syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' });
-		await syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' });
+		await syncAssignment(client, db, event, whole('pos-twr'), { userId: 'user-jane' });
+		await syncAssignment(client, db, event, whole('pos-twr'), { userId: 'user-jane' });
 
 		expect(await readBookingProblems(db, EVENT_ID)).toEqual([]);
 	});
@@ -275,7 +283,7 @@ describe('booking problems', () => {
 		client.cancelBooking.mockRejectedValue(new Error('booking system down'));
 		const event = await makeEvent({}, { 'pos-twr': 'user-alex' });
 
-		await syncAssignment(client, db, event, 'pos-twr', {
+		await syncAssignment(client, db, event, whole('pos-twr'), {
 			previousUserId: 'user-jane',
 			userId: 'user-alex'
 		});
@@ -304,7 +312,7 @@ describe('booking problems', () => {
 		const client = stubClient();
 		client.createBooking.mockRejectedValue(new Error('booking system down'));
 		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
-		await syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' });
+		await syncAssignment(client, db, event, whole('pos-twr'), { userId: 'user-jane' });
 
 		await clearBookingProblems(db, EVENT_ID);
 
@@ -410,7 +418,7 @@ describe('failure kinds and alerts', () => {
 		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
 		const { larry, alerts } = alertsWith();
 
-		await syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' }, alerts);
+		await syncAssignment(client, db, event, whole('pos-twr'), { userId: 'user-jane' }, alerts);
 
 		expect(await readBookingProblems(db, EVENT_ID)).toMatchObject([
 			{ callsign: 'IND_TWR', kind: BookingErrorKind.OVERLAP }
@@ -452,7 +460,7 @@ describe('failure kinds and alerts', () => {
 	it('names a position vNAS has no callsign for', async () => {
 		const event = await makeEvent({}, { 'pos-gone': 'user-jane' });
 
-		await syncAssignment(stubClient(), db, event, 'pos-gone', { userId: 'user-jane' });
+		await syncAssignment(stubClient(), db, event, whole('pos-gone'), { userId: 'user-jane' });
 
 		expect(await readBookingProblems(db, EVENT_ID)).toMatchObject([
 			{ kind: BookingErrorKind.NO_CALLSIGN }
@@ -463,7 +471,14 @@ describe('failure kinds and alerts', () => {
 		const event = await makeEvent({}, { 'pos-twr': 'user-jane' });
 		const { larry, alerts } = alertsWith();
 
-		await syncAssignment(stubClient(), db, event, 'pos-twr', { userId: 'user-jane' }, alerts);
+		await syncAssignment(
+			stubClient(),
+			db,
+			event,
+			whole('pos-twr'),
+			{ userId: 'user-jane' },
+			alerts
+		);
 
 		expect(larry.queued).toEqual([]);
 	});
@@ -475,7 +490,7 @@ describe('failure kinds and alerts', () => {
 		const { alerts } = alertsWith(fakeLarry({ postError: new Error('unknown channel') }));
 
 		await expect(
-			syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' }, alerts)
+			syncAssignment(client, db, event, whole('pos-twr'), { userId: 'user-jane' }, alerts)
 		).resolves.toBeUndefined();
 	});
 });
@@ -507,7 +522,14 @@ describe('resyncEvent', () => {
 		expect(client.createBooking).toHaveBeenCalledWith(
 			expect.objectContaining({ cid: 1000002, callsign: 'IND_GND' })
 		);
-		expect(done).toEqual({ booked: 1, moved: 0, cancelled: 0, failed: 0, unchanged: 1 });
+		expect(done).toEqual({
+			booked: 1,
+			moved: 0,
+			cancelled: 0,
+			failed: 0,
+			unchanged: 1,
+			rateLimited: false
+		});
 	});
 
 	it("moves bookings whose hours aren't the event's, and cancels ones nobody holds", async () => {
@@ -547,7 +569,7 @@ describe('resyncEvent', () => {
 		const client = stubClient();
 		client.createBooking.mockRejectedValueOnce(new Error('booking system down'));
 		const event = await makeEvent({}, { 'pos-twr': 'user-jane', 'pos-gnd': 'user-alex' });
-		await syncAssignment(client, db, event, 'pos-twr', { userId: 'user-jane' });
+		await syncAssignment(client, db, event, whole('pos-twr'), { userId: 'user-jane' });
 		expect(await readBookingProblems(db, EVENT_ID)).toHaveLength(1);
 
 		client.createBooking.mockReset();
@@ -566,6 +588,20 @@ describe('resyncEvent', () => {
 			{ callsign: 'IND_GND', kind: BookingErrorKind.UNAUTHORIZED }
 		]);
 		expect(larry.queued).toHaveLength(1);
+	});
+
+	it('stops asking once the booking system says to slow down, and keeps the rest as problems', async () => {
+		const client = stubClient();
+		client.createBooking.mockRejectedValue(
+			new BookingError(BookingErrorKind.RATE_LIMITED, 'Too many requests', 429)
+		);
+		const event = await makeEvent({}, { 'pos-twr': 'user-jane', 'pos-gnd': 'user-alex' });
+
+		const done = await resyncEvent(client, db, event);
+
+		expect(client.createBooking).toHaveBeenCalledOnce();
+		expect(done).toMatchObject({ booked: 0, failed: 2, rateLimited: true });
+		expect(await readBookingProblems(db, EVENT_ID)).toHaveLength(2);
 	});
 
 	it("throws, changing nothing, when the calendar can't be read", async () => {

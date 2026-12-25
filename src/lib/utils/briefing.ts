@@ -1,11 +1,12 @@
 import { parseCallsign } from '@indy-center/centerline-svelte';
 import { FACILITY_ID } from '$lib/config';
 import type { CmsPosition } from '$lib/types/bookings';
+import type { ShiftTimes } from '$lib/utils/shifts';
 
 // An event briefing as Larry posts it in Discord: the event's name and start, the manager's
 // briefing, then the roster, facility by facility, each controller mentioned next to their
 // position. It must fit one Discord message when sent; the roster moves to messages of its own if
-// it later outgrows that.
+// it later outgrows that. A roster with shifts is always in messages of its own, shift by shift.
 
 /** Discord's limit on a message's content. */
 export const DISCORD_LIMIT = 2000;
@@ -24,8 +25,12 @@ const TYPE_ORDER = ['CTR', 'APP', 'DEP', 'TWR', 'GND', 'DEL', 'RMP'];
  */
 export type RosterHolder = { name: string; discordId?: string | null };
 
-/** One position on the roster, and who holds it, if anyone. */
-export type RosterEntry = { positionId: string; holder: RosterHolder | null };
+/** One position on the roster, on one shift if it has them, and who holds it, if anyone. */
+export type RosterEntry = {
+	positionId: string;
+	holder: RosterHolder | null;
+	shift?: ShiftTimes | null;
+};
 
 /** What the post says about the event itself. */
 export type BriefingEvent = {
@@ -34,6 +39,8 @@ export type BriefingEvent = {
 	url: string;
 	/** When and where controllers are briefed, if the events team set it. */
 	session?: BriefingSession | null;
+	/** Whether the roster is posted in messages after the briefing, as one with shifts is. */
+	rosterApart?: boolean;
 };
 
 /** The verbal brief itself, held before the event: when, and where. */
@@ -76,12 +83,40 @@ function holderLabel(holder: RosterHolder) {
 	return name.length >= MENTION_PLACEHOLDER.length ? name : MENTION_PLACEHOLDER;
 }
 
+const unix = (time: Date) => Math.floor(time.getTime() / 1000);
+
 /**
- * The roster as the post lists it: one section per facility, the center first and then the
+ * The roster as the post lists it. With shifts, one section per shift, in order, after any
+ * positions held for the whole event; each lists its facilities as `facilitySections` does.
+ */
+export function rosterSections(entries: RosterEntry[], catalogue: CmsPosition[]): string[] {
+	if (!entries.some(({ shift }) => shift)) return facilitySections(entries, catalogue);
+
+	const shifts = new Map<string, { shift: ShiftTimes | null; entries: RosterEntry[] }>();
+	for (const entry of entries) {
+		const { shift = null } = entry;
+		const key = shift ? `${unix(shift.start)}-${unix(shift.end)}` : '';
+		const group = shifts.get(key) ?? { shift, entries: [] };
+		group.entries.push(entry);
+		shifts.set(key, group);
+	}
+	const at = (time: Date | undefined) => time?.getTime() ?? 0;
+	return [...shifts.values()]
+		.sort((a, b) => at(a.shift?.start) - at(b.shift?.start) || at(a.shift?.end) - at(b.shift?.end))
+		.map(({ shift, entries }) =>
+			[
+				shift ? `# <t:${unix(shift.start)}:f> – <t:${unix(shift.end)}:t>` : '# Whole event',
+				...facilitySections(entries, catalogue)
+			].join('\n')
+		);
+}
+
+/**
+ * Positions as the post lists them: one section per facility, the center first and then the
  * rest alphabetically, each position on its own line by its short name, less the facility's ID.
  * Positions the catalogue doesn't know go last, under "Other", by their ID.
  */
-export function rosterSections(entries: RosterEntry[], catalogue: CmsPosition[]): string[] {
+function facilitySections(entries: RosterEntry[], catalogue: CmsPosition[]): string[] {
 	const OTHER = 'Other';
 	const facilities = new Map<string, { callsign: string; line: string }[]>();
 
@@ -113,8 +148,7 @@ export function rosterSections(entries: RosterEntry[], catalogue: CmsPosition[])
 
 // Discord shows each reader this in their own time, with how long until then
 function discordTime(time: Date) {
-	const unix = Math.floor(time.getTime() / 1000);
-	return `<t:${unix}:f> (<t:${unix}:R>)`;
+	return `<t:${unix(time)}:f> (<t:${unix(time)}:R>)`;
 }
 
 const sessionLine = ({ time, place }: BriefingSession) =>
@@ -132,7 +166,7 @@ const join = (parts: string[]) => parts.filter(Boolean).join('\n\n');
 
 /** How long the post is before the manager types anything. */
 export const fixedLength = (event: BriefingEvent, sections: string[]) =>
-	join([header(event), sections.join('\n')]).length;
+	join([header(event), event.rosterApart ? '' : sections.join('\n')]).length;
 
 /**
  * How long the post is with this briefing, and the time and place it gives if any. `fixed` is
@@ -163,14 +197,14 @@ function pack(lines: string[]) {
 }
 
 /**
- * The post's messages: one, or when the roster no longer fits beside the briefing, the briefing
+ * The post's messages: one, or when the roster is apart or no longer fits beside it, the briefing
  * and then the roster in as many messages as it needs. `text` is the briefing as the manager typed it.
  */
 export function composeBriefing(event: BriefingEvent, text: string, sections: string[]): string[] {
 	const top = header(event);
 	const briefing = cleanBriefing(text);
 	const whole = join([top, briefing, sections.join('\n')]);
-	if (whole.length <= DISCORD_LIMIT) return [whole];
+	if (!event.rosterApart && whole.length <= DISCORD_LIMIT) return [whole];
 
 	// Whole sections where they fit, so a facility only splits when it alone is too long
 	const rosterMessages: string[] = [];

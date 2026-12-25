@@ -545,6 +545,15 @@ through `src/lib/server/bookingsApi.ts`; see the settings above and the fake bel
   position for the event's hours, as an `event` booking (`src/lib/server/eventBookings.ts`).
   Changes to the roster, the event's hours or its publishing follow; these bookings are changed
   from the event, not from `/bookings`.
+- **Shifts at events.** On Edit Positions, each position can be split into shifts of its own
+  (`src/lib/utils/shifts.ts`, `src/lib/server/eventShifts.ts`), and the same shifts given to others.
+  A shift is a row in `event_positions` with its own hours, controller, monitor and booking; one
+  with no `shift_id` is the position for the whole event. A controller can sign up for several
+  shifts, but never two at once. Shifts move with an event moved whole; when its length changes they
+  stay put and must still fit. In the Discord briefing, a roster with shifts goes in messages after
+  the briefing, shift by shift. When shifts move, their bookings move in an order that never overlaps
+  (`moveOrder`), since the booking system refuses one shift on top of the next. If it answers that
+  we're making too many requests, the sync stops there, and a resync later does the rest.
 - **Training at events.** Edit Positions only takes controllers certified on the position. For
   anyone else, a mentor (as above) on the events team can schedule them as training and must choose a
   mentor to monitor them (`src/lib/server/eventTraining.ts`). A monitor has one student at a time,

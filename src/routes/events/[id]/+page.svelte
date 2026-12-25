@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import IconClock from '~icons/mdi/clock-outline';
 	import IconPublish from '~icons/mdi/publish';
 	import IconDraft from '~icons/mdi/publish-off';
@@ -27,7 +29,18 @@
 	import BriefingModal from '$lib/components/events/BriefingModal.svelte';
 	import EventBookings from '$lib/components/events/EventBookings.svelte';
 	import BookingProblems from '$lib/components/events/BookingProblems.svelte';
-	import { Alert } from '@indy-center/centerline-svelte';
+	import { Alert, Time } from '@indy-center/centerline-svelte';
+	import {
+		eventShifts,
+		hoursOverlap,
+		shiftOf,
+		slotHours,
+		spanKey,
+		zuluHours,
+		type ShiftTimes,
+		type Slot
+	} from '$lib/utils/shifts';
+	import ShiftPager from '$lib/components/events/ShiftPager.svelte';
 	import { LONG_EVENT_HOURS, longEventHours } from '$lib/config/events';
 
 	const { data } = $props();
@@ -192,10 +205,148 @@
 		return sortedGroups;
 	};
 
-	function userAlreadyAssignedToPosition(userId: string) {
-		return event.positions.some((p) => p.userId === userId);
+	// Whether the member holds a position at the same time as this one
+	const busyDuring = (slot: Slot) =>
+		event.positions.some(
+			(held) =>
+				held.userId === user?.id && hoursOverlap(slotHours(held, event), slotHours(slot, event))
+		);
+
+	// A roster with shifts shows one at a time. The address keeps which, so it is still there after
+	// signing up; it starts at the shift on now, or the next one.
+	const shifts = eventShifts(event.positions);
+	const asked = Number(page.url.searchParams.get('shift')) - 1;
+	const upNext = shifts.findIndex(({ end }) => end > new Date());
+	let shown = $state(shifts[asked] ? asked : Math.max(upNext, 0));
+	function showShift(index: number) {
+		shown = index;
+		const address = new URL(page.url);
+		address.searchParams.set('shift', String(index + 1));
+		replaceState(address, page.state);
 	}
+
+	const positionsOn = (shift: ShiftTimes) =>
+		event.positions.filter((slot) => {
+			const own = shiftOf(slot);
+			return own && spanKey(own) === spanKey(shift);
+		});
+	// Positions with no shifts, held for the whole event
+	const allEvent = event.positions.filter((slot) => !shiftOf(slot));
+	const filled = shifts.map((shift) => {
+		const slots = positionsOn(shift);
+		return { held: slots.filter(({ user }) => user).length, total: slots.length };
+	});
 </script>
+
+<!-- Who holds a slot, or how to take it -->
+{#snippet assignment(position: (typeof event.positions)[number])}
+	<div class="flex items-center gap-3">
+		{#if position.user}
+			<!-- Position is assigned -->
+			<div class="text-right">
+				<div class="font-medium text-white">
+					{getUserDisplayName(position.user)}
+				</div>
+				{#if position.monitor}
+					<div class="text-sm text-slate-400">
+						Training, monitored by {getUserDisplayName(position.monitor)}
+					</div>
+				{/if}
+			</div>
+			{#if !isSignUpClosed(event) && hasControllerAccess && event.rosterType === 'open' && position.userId === userId}
+				<!-- User can unassign themselves -->
+				<form
+					method="POST"
+					action="?/unassignFromPosition"
+					use:enhance={() => {
+						signUpError = '';
+						return async ({ result }) => {
+							if (result.type === 'success') {
+								window.location.reload();
+							} else if (result.type === 'failure') {
+								signUpError = refusal(result.data);
+							}
+						};
+					}}
+				>
+					<input type="hidden" name="position" value={position.position} />
+					<input type="hidden" name="shiftId" value={position.shiftId ?? ''} />
+					<button
+						type="submit"
+						aria-label="Give up this position"
+						class="rounded border border-red-500/30 bg-red-500/20 px-3 py-1 text-xs text-red-300 hover:bg-red-500/30"
+					>
+						<IconClose class="h-3 w-3" />
+					</button>
+				</form>
+			{/if}
+		{:else if hasControllerAccess && !isSignupProhibited && event.rosterType === 'open' && !isSignUpClosed(event) && !busyDuring(position)}
+			{#if data.certifiedPositions.includes(position.position)}
+				<!-- Open position for sign-up -->
+				<form
+					method="POST"
+					action="?/signUpForPosition"
+					use:enhance={() => {
+						signUpError = '';
+						return async ({ result }) => {
+							if (result.type === 'success') {
+								window.location.reload();
+							} else if (result.type === 'failure') {
+								signUpError = refusal(result.data);
+							}
+						};
+					}}
+				>
+					<input type="hidden" name="position" value={position.position} />
+					<input type="hidden" name="shiftId" value={position.shiftId ?? ''} />
+					<button
+						type="submit"
+						class="rounded border border-sky-500/30 bg-sky-500/20 px-4 py-2 text-sm font-medium text-sky-300 hover:bg-sky-500/30"
+					>
+						<IconPlus class="mr-1 inline h-4 w-4" />
+						Sign Up
+					</button>
+				</form>
+			{:else}
+				<div class="text-sm text-slate-400">Not certified</div>
+			{/if}
+		{:else}
+			<!-- Position unassigned, no access or assigned roster -->
+			<div class="text-sm text-slate-500">Unassigned</div>
+		{/if}
+	</div>
+{/snippet}
+
+<!-- Positions by facility, each with who holds it -->
+{#snippet roster(slots: typeof event.positions)}
+	{#each groupPositionsByFacility(slots) as facilityGroup}
+		<div class="mb-6 last:mb-0">
+			<!-- Facility Header -->
+			<div class="mb-4 border-b border-slate-600 pb-2">
+				<h3 class="text-sm font-semibold tracking-wider text-slate-300 uppercase">
+					{facilityGroup.facilityName}
+				</h3>
+			</div>
+
+			<!-- Positions in this facility -->
+			<div class="grid gap-3">
+				{#each facilityGroup.positions as position (position.position)}
+					<div class="flex items-center justify-between rounded-lg bg-slate-700/30 p-4">
+						<div class="flex-1">
+							<div class="font-semibold text-white">
+								{getPositionInfo(position.position)?.radioName}
+							</div>
+							<div class="text-sm text-slate-400">
+								{getPositionInfo(position.position)?.name}
+							</div>
+						</div>
+						{@render assignment(position)}
+					</div>
+				{/each}
+			</div>
+		</div>
+	{/each}
+{/snippet}
 
 <svelte:head>
 	<title>Indy Center | {event?.name || 'Event'}</title>
@@ -272,6 +423,7 @@
 				</Alert>
 			{/if}
 			<BookingProblems
+				event={data.event}
 				problems={data.bookingProblems}
 				dismissAction="?/dismissBookingProblems"
 				resyncAction="/events/{data.event.id}/positions?/resyncBookings"
@@ -334,106 +486,23 @@
 									<Alert level="danger" title="Your sign-up wasn't changed">{signUpError}</Alert>
 								</div>
 							{/if}
-							{#each groupPositionsByFacility(event.positions) as facilityGroup}
-								<div class="mb-6 last:mb-0">
-									<!-- Facility Header -->
-									<div class="mb-4 border-b border-slate-600 pb-2">
-										<h3 class="text-sm font-semibold tracking-wider text-slate-300 uppercase">
-											{facilityGroup.facilityName}
-										</h3>
+							{#if shifts.length === 0}
+								{@render roster(event.positions)}
+							{:else}
+								{#if allEvent.length > 0}
+									<div class="mb-6">
+										<h3 class="mb-3 font-medium text-white">Whole event</h3>
+										{@render roster(allEvent)}
 									</div>
-
-									<!-- Positions in this facility -->
-									<div class="grid gap-3">
-										{#each facilityGroup.positions as position}
-											<div class="flex items-center justify-between rounded-lg bg-slate-700/30 p-4">
-												<div class="flex-1">
-													<div class="font-semibold text-white">
-														{getPositionInfo(position.position)?.radioName}
-													</div>
-													<div class="text-sm text-slate-400">
-														{getPositionInfo(position.position)?.name}
-													</div>
-												</div>
-
-												<div class="flex items-center gap-3">
-													{#if position.user}
-														<!-- Position is assigned -->
-														<div class="text-right">
-															<div class="font-medium text-white">
-																{getUserDisplayName(position.user)}
-															</div>
-															{#if position.monitor}
-																<div class="text-sm text-slate-400">
-																	Training, monitored by {getUserDisplayName(position.monitor)}
-																</div>
-															{/if}
-														</div>
-														{#if !isSignUpClosed(event) && hasControllerAccess && event.rosterType === 'open' && position.userId === userId}
-															<!-- User can unassign themselves -->
-															<form
-																method="POST"
-																action="?/unassignFromPosition"
-																use:enhance={() => {
-																	signUpError = '';
-																	return async ({ result }) => {
-																		if (result.type === 'success') {
-																			window.location.reload();
-																		} else if (result.type === 'failure') {
-																			signUpError = refusal(result.data);
-																		}
-																	};
-																}}
-															>
-																<input type="hidden" name="position" value={position.position} />
-																<button
-																	type="submit"
-																	aria-label="Give up this position"
-																	class="rounded border border-red-500/30 bg-red-500/20 px-3 py-1 text-xs text-red-300 hover:bg-red-500/30"
-																>
-																	<IconClose class="h-3 w-3" />
-																</button>
-															</form>
-														{/if}
-													{:else if hasControllerAccess && !isSignupProhibited && event.rosterType === 'open' && !isSignUpClosed(event) && !userAlreadyAssignedToPosition(user?.id)}
-														{#if data.certifiedPositions.includes(position.position)}
-															<!-- Open position for sign-up -->
-															<form
-																method="POST"
-																action="?/signUpForPosition"
-																use:enhance={() => {
-																	signUpError = '';
-																	return async ({ result }) => {
-																		if (result.type === 'success') {
-																			window.location.reload();
-																		} else if (result.type === 'failure') {
-																			signUpError = refusal(result.data);
-																		}
-																	};
-																}}
-															>
-																<input type="hidden" name="position" value={position.position} />
-																<button
-																	type="submit"
-																	class="rounded border border-sky-500/30 bg-sky-500/20 px-4 py-2 text-sm font-medium text-sky-300 hover:bg-sky-500/30"
-																>
-																	<IconPlus class="mr-1 inline h-4 w-4" />
-																	Sign Up
-																</button>
-															</form>
-														{:else}
-															<div class="text-sm text-slate-400">Not certified</div>
-														{/if}
-													{:else}
-														<!-- Position unassigned, no access or assigned roster -->
-														<div class="text-sm text-slate-500">Unassigned</div>
-													{/if}
-												</div>
-											</div>
-										{/each}
-									</div>
-								</div>
-							{/each}
+								{/if}
+								{@const shift = shifts[shown]}
+								<ShiftPager {event} {shifts} {filled} current={shown} onchange={showShift} />
+								<p class="mt-3 mb-6 text-center text-sm text-slate-400" aria-live="polite">
+									<Time value={shift.start} end={shift.end} show="datetime" /><br />
+									{zuluHours(shift)}
+								</p>
+								{@render roster(positionsOn(shift))}
+							{/if}
 						</div>
 					{:else}
 						<div class="p-8 text-center">

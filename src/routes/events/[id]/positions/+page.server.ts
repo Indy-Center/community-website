@@ -19,10 +19,15 @@ import {
 	resyncEvent,
 	syncAssignment,
 	syncEvent,
+	syncShifts,
 	type BookingAlerts,
 	type ResyncSummary
 } from '$lib/server/eventBookings';
 import { refreshBriefing } from '$lib/server/eventBriefing';
+import { saveShifts } from '$lib/server/eventShifts';
+import { sameShift, slotWhere } from '$lib/server/eventSlots';
+import { formatPosition } from '$lib/utils/bookings';
+import { MAX_SHIFTS, shiftOf } from '$lib/utils/shifts';
 import { logPositionChange, readPositionLog } from '$lib/server/eventPositionLog';
 import { logger } from '$lib/server/logger';
 
@@ -103,6 +108,12 @@ function resyncMessage(done: ResyncSummary): { level: 'success' | 'caution'; mes
 		done.cancelled && `cancelled ${plural(done.cancelled, 'leftover booking')}`
 	].filter(Boolean);
 	const did = changes.length > 0 ? `Resynced: ${changes.join(', ')}. ` : '';
+	if (done.rateLimited) {
+		return {
+			level: 'caution',
+			message: `${did}${plural(done.failed, 'booking')} still to go: the booking system only takes so many changes at a time. Wait 15 minutes, then resync again.`
+		};
+	}
 	if (done.failed > 0) {
 		return {
 			level: 'caution',
@@ -114,6 +125,8 @@ function resyncMessage(done: ResyncSummary): { level: 'success' | 'caution'; mes
 
 const updateAssignmentSchema = z.object({
 	positionId: z.string().min(1),
+	// The shift, when the position is split into them
+	shiftId: z.string().default(''),
 	userId: z.string().optional().nullable(),
 	// Who monitors them, when they are a student training on the position
 	monitorUserId: z.string().optional().nullable()
@@ -183,9 +196,35 @@ const addPositionSchema = z.object({
 	position: z.array(z.string().min(1)).min(1)
 });
 
+// A position with every shift it has, or just one of them
 const removePositionSchema = z.object({
-	position: z.string().min(1)
+	position: z.string().min(1),
+	shiftId: z.string().default('')
 });
+
+// The shifts positions are split into, as the page sends them: JSON, with times in UTC. An ID says
+// which existing shift one is. None puts the positions back to one slot for the whole event.
+const shiftsSchema = z
+	.string()
+	.transform((text, ctx) => {
+		try {
+			return JSON.parse(text) as unknown;
+		} catch {
+			ctx.addIssue({ code: 'custom', message: 'Not a list of shifts' });
+			return z.NEVER;
+		}
+	})
+	.pipe(
+		z
+			.array(
+				z.object({
+					id: z.string().nullish(),
+					start: z.iso.datetime().transform((time) => new Date(time)),
+					end: z.iso.datetime().transform((time) => new Date(time))
+				})
+			)
+			.max(MAX_SHIFTS)
+	);
 
 export const actions = {
 	updateAssignment: async ({ locals, request, params, platform, url }) => {
@@ -202,11 +241,7 @@ export const actions = {
 		const [event, previous] = await Promise.all([
 			locals.db.query.eventsTable.findFirst({ where: eq(eventsTable.id, params.id) }),
 			locals.db.query.eventPositionsTable.findFirst({
-				where: and(
-					eq(eventPositionsTable.position, form.data.positionId),
-					eq(eventPositionsTable.eventId, params.id)
-				),
-				columns: { userId: true }
+				where: slotWhere(params.id, form.data.positionId, form.data.shiftId)
 			})
 		]);
 		if (!event || !previous) {
@@ -233,25 +268,23 @@ export const actions = {
 			})
 			.where(
 				and(
-					eq(eventPositionsTable.position, form.data.positionId),
-					eq(eventPositionsTable.eventId, params.id),
-					monitorUserId
-						? monitorIsFree(locals.db, event, form.data.positionId, monitorUserId)
-						: undefined
+					slotWhere(params.id, form.data.positionId, form.data.shiftId),
+					monitorUserId ? monitorIsFree(locals.db, event, previous, monitorUserId) : undefined
 				)
 			)
 			.returning({ position: eventPositionsTable.position });
 		if (updated.length === 0) {
 			return fail(409, {
 				form,
-				error: 'That monitor already has a student during this event. Choose someone else.'
+				error: 'That monitor already has a student at that time. Choose someone else.'
 			});
 		}
 
 		const change = { previousUserId: previous.userId, userId: form.data.userId || null };
 		await logPositionChange(locals.db, params.id, form.data.positionId, {
 			...change,
-			byUserId: locals.session?.userId ?? null
+			byUserId: locals.session?.userId ?? null,
+			shift: shiftOf(previous)
 		});
 
 		// Once the roster is out, changes to it follow onto the booking calendar
@@ -259,7 +292,7 @@ export const actions = {
 			locals.bookings,
 			locals.db,
 			event,
-			form.data.positionId,
+			previous,
 			change,
 			alertsFor(platform, url)
 		);
@@ -322,45 +355,78 @@ export const actions = {
 			return fail(400, { form });
 		}
 
-		const [event, previous] = await Promise.all([
+		const { position, shiftId } = form.data;
+		const [event, removed] = await Promise.all([
 			locals.db.query.eventsTable.findFirst({ where: eq(eventsTable.id, params.id) }),
-			locals.db.query.eventPositionsTable.findFirst({
-				where: and(
-					eq(eventPositionsTable.eventId, params.id),
-					eq(eventPositionsTable.position, form.data.position)
-				),
-				columns: { userId: true }
-			})
+			locals.db
+				.delete(eventPositionsTable)
+				.where(
+					and(
+						eq(eventPositionsTable.eventId, params.id),
+						eq(eventPositionsTable.position, position),
+						shiftId ? sameShift(eventPositionsTable.shiftId, shiftId) : undefined
+					)
+				)
+				.returning()
 		]);
 
-		await locals.db
-			.delete(eventPositionsTable)
-			.where(
-				and(
-					eq(eventPositionsTable.eventId, params.id),
-					eq(eventPositionsTable.position, form.data.position)
-				)
-			);
-
-		const change = { previousUserId: previous?.userId, userId: null };
-		await logPositionChange(locals.db, params.id, form.data.position, {
-			...change,
-			byUserId: locals.session?.userId ?? null
-		});
-
-		if (event) {
-			await syncAssignment(
-				locals.bookings,
-				locals.db,
-				event,
-				form.data.position,
-				change,
-				alertsFor(platform, url)
-			);
+		for (const slot of removed) {
+			const change = { previousUserId: slot.userId, userId: null };
+			await logPositionChange(locals.db, params.id, position, {
+				...change,
+				byUserId: locals.session?.userId ?? null,
+				shift: shiftOf(slot)
+			});
+			if (event) {
+				await syncAssignment(
+					locals.bookings,
+					locals.db,
+					event,
+					slot,
+					change,
+					alertsFor(platform, url)
+				);
+			}
 		}
 
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);
 
+		return { success: true };
+	},
+
+	// Splits one or more positions into shifts, changes the ones they have, or takes them away
+	saveShifts: async ({ locals, request, params, platform, url }) => {
+		if (!canManageEvents(locals.roles)) {
+			return redirect(302, '/');
+		}
+
+		const sent = await request.formData();
+		const positions = [...new Set(sent.getAll('positions').map(String))].filter(Boolean);
+		const shifts = shiftsSchema.safeParse(String(sent.get('shifts') ?? ''));
+		if (positions.length === 0 || !shifts.success) {
+			return fail(400, { error: 'Give every shift a start and an end.' });
+		}
+
+		const [event, catalogue] = await Promise.all([
+			locals.db.query.eventsTable.findFirst({ where: eq(eventsTable.id, params.id) }),
+			locals.positions()
+		]);
+		if (!event) return fail(404, { error: 'Event not found.' });
+
+		const result = await saveShifts(locals.db, event, positions, shifts.data, (id) =>
+			formatPosition(
+				catalogue.find((position) => position.id === id),
+				id
+			)
+		);
+		if (!result.ok) return fail(result.status, { error: result.message });
+
+		logger.info(`User ${locals.user?.id} changed shifts on event ${params.id}`, {
+			positions,
+			shifts: shifts.data.length
+		});
+		await syncShifts(locals.bookings, locals.db, event, result.moved, alertsFor(platform, url));
+		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);
 		return { success: true };
 	},
 

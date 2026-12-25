@@ -206,3 +206,36 @@ describe('composeBriefing', () => {
 		expect(messages.slice(1).join('\n')).toBe(big.join('\n'));
 	});
 });
+
+describe('a roster with shifts', () => {
+	const at = (hour: number) => new Date(Date.UTC(2026, 11, 5, hour));
+	const shift = (from: number, to: number) => ({ start: at(from), end: at(to) });
+	const starts = { name: 'Long Event', startTime: at(0), url: 'https://site.example.test/e' };
+
+	it('is listed shift by shift, whole-event positions first', () => {
+		const sections = rosterSections(
+			[
+				{ positionId: 'x', holder: { name: 'Late', discordId: null }, shift: shift(4, 8) },
+				{ positionId: 'x', holder: { name: 'Early', discordId: '123' }, shift: shift(0, 4) },
+				{ positionId: 'y', holder: null }
+			],
+			[]
+		);
+
+		expect(sections).toEqual([
+			'# Whole event\n## __Other__\ny - Vacant',
+			`# <t:${+at(0) / 1000}:f> – <t:${+at(4) / 1000}:t>\n## __Other__\nx - <@123>`,
+			`# <t:${+at(4) / 1000}:f> – <t:${+at(8) / 1000}:t>\n## __Other__\nx - Late`
+		]);
+	});
+
+	it('goes after the briefing, however short, and takes nothing from its length', () => {
+		const sections = ['# One\nx - Vacant', '# Two\nx - Vacant'];
+		const event = { ...starts, rosterApart: true };
+
+		const messages = composeBriefing(event, 'Hello.', sections);
+		expect(messages).toHaveLength(2);
+		expect(messages[0]).toHaveLength(briefingLength(fixedLength(event, sections), 'Hello.'));
+		expect(messages[1]).toBe(sections.join('\n'));
+	});
+});

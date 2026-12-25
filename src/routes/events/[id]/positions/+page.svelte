@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll, goto } from '$app/navigation';
+	import { invalidateAll, goto, replaceState } from '$app/navigation';
 	import { page } from '$app/stores';
 	import Modal from '$lib/components/Modal.svelte';
 	import Panel from '$lib/components/Panel.svelte';
@@ -19,22 +19,39 @@
 	import EventPositionLog from '$lib/components/events/EventPositionLog.svelte';
 	import IconHistory from '~icons/mdi/history';
 	import IconSync from '~icons/mdi/calendar-sync';
+	import IconClock from '~icons/mdi/clock-outline';
+	import ShiftsModal from '$lib/components/events/ShiftsModal.svelte';
+	import { MAX_BOOKING_HOURS } from '$lib/config/bookings';
+	import ShiftPager from '$lib/components/events/ShiftPager.svelte';
+	import {
+		eventShifts,
+		shiftOf,
+		spanKey,
+		zuluHours,
+		type ShiftTimes,
+		type Slot
+	} from '$lib/utils/shifts';
 	import {
 		Alert,
 		Button,
 		Field,
 		Modal as TrainingModal,
-		Select
+		Select,
+		Time
 	} from '@indy-center/centerline-svelte';
 	import type { SubmitFunction } from '@sveltejs/kit';
 
 	let { data, form } = $props();
 
-	// Why the last assignment was refused, shown under that position's picker
-	let refused = $state<{ positionId: string; message: string } | null>(null);
+	// One roster slot, for telling a position's shifts apart
+	const slotKey = (positionId: string, shiftId: string | null | undefined) =>
+		`${positionId}:${shiftId ?? ''}`;
+
+	// Why the last assignment was refused, shown under that slot's picker
+	let refused = $state<{ slot: string; message: string } | null>(null);
 
 	// Putting a student on a position they aren't certified for, or changing who monitors them
-	let training = $state<{ positionId: string; userId: string } | null>(null);
+	let training = $state<{ slot: Slot; userId: string } | null>(null);
 	let trainingOpen = $state(false);
 	let monitorUserId = $state('');
 	let trainingError = $state<string>();
@@ -43,25 +60,26 @@
 	// Nobody monitors themselves
 	const monitors = $derived(data.mentors.filter((mentor) => mentor.id !== training?.userId));
 
-	function openTraining(positionId: string, userId: string, monitor?: string | null) {
-		training = { positionId, userId };
+	function openTraining(slot: Slot, userId: string, monitor?: string | null) {
+		training = { slot, userId };
 		monitorUserId = monitor ?? '';
 		trainingError = undefined;
 		trainingOpen = true;
 	}
 
 	const assign: SubmitFunction = ({ formData }) => {
-		const positionId = String(formData.get('positionId'));
+		const key = slotKey(String(formData.get('positionId')), String(formData.get('shiftId')));
+		const slot = data.event.positions.find((p) => slotKey(p.position, p.shiftId) === key);
 		refused = null;
 		return async ({ result, update }) => {
 			if (result.type === 'success') {
 				await update({ reset: false });
-			} else if (result.type === 'failure' && result.data?.needsMonitor) {
-				openTraining(positionId, String(formData.get('userId')));
+			} else if (result.type === 'failure' && result.data?.needsMonitor && slot) {
+				openTraining(slot, String(formData.get('userId')));
 			} else if (result.type === 'failure' || result.type === 'error') {
 				const message = result.type === 'failure' ? result.data?.error : undefined;
 				refused = {
-					positionId,
+					slot: key,
 					message: message ?? "The position couldn't be changed. Please try again."
 				};
 			}
@@ -94,6 +112,18 @@
 	let selectedFacility: string | null = $state(artccInformation?.facility?.id || null);
 	let selectedPositions: Set<string> = $state(new Set());
 
+	// The position whose shifts are being edited
+	let shiftsFor = $state<string | null>(null);
+	let shiftsOpen = $state(false);
+	function openShifts(positionId: string) {
+		shiftsFor = positionId;
+		shiftsOpen = true;
+	}
+
+	// The booking system refuses longer bookings, so a position held all event needs shifts
+	const tooLongToBook =
+		event.endTime.getTime() - event.startTime.getTime() > MAX_BOOKING_HOURS * 3600000;
+
 	// Create local reactive state for positions
 	let eventPositions = $state([...data.event.positions]);
 
@@ -101,6 +131,58 @@
 	$effect(() => {
 		eventPositions = [...data.event.positions];
 	});
+
+	// Each position once, with its shifts in order (or its one slot for the whole event)
+	const rosterRows = $derived.by(() => {
+		const rows = new Map<string, typeof eventPositions>();
+		for (const slot of eventPositions) {
+			rows.set(slot.position, [...(rows.get(slot.position) ?? []), slot]);
+		}
+		return [...rows].map(([position, slots]) => ({
+			position,
+			slots: slots.sort((a, b) => Number(a.shiftStart ?? 0) - Number(b.shiftStart ?? 0))
+		}));
+	});
+	// A roster with shifts shows one at a time, as the event page does. The one picked is kept by its
+	// hours, so it stays while shifts around it change; if it goes, the next one shows.
+	const shifts = $derived(eventShifts(eventPositions));
+	const isShift = (slot: Slot, shift: ShiftTimes) => {
+		const own = shiftOf(slot);
+		return !!own && spanKey(own) === spanKey(shift);
+	};
+	const filled = $derived(
+		shifts.map((shift) => {
+			const slots = eventPositions.filter((slot) => isShift(slot, shift));
+			return { held: slots.filter(({ userId }) => userId).length, total: slots.length };
+		})
+	);
+	const asked = eventShifts(data.event.positions)[Number($page.url.searchParams.get('shift')) - 1];
+	let picked = $state<ShiftTimes | undefined>(asked);
+	const shown = $derived.by(() => {
+		const same = picked && shifts.findIndex((shift) => spanKey(shift) === spanKey(picked!));
+		if (same !== undefined && same !== -1) return same;
+		const from = picked?.start ?? new Date();
+		const next = shifts.findIndex(({ end }) => end > from);
+		return next === -1 ? Math.max(shifts.length - 1, 0) : next;
+	});
+	const shownShift = $derived(shifts.at(shown));
+	function showShift(index: number) {
+		picked = shifts[index];
+		const address = new URL($page.url);
+		address.searchParams.set('shift', String(index + 1));
+		replaceState(address, $page.state);
+	}
+
+	// Each position's slot on the shown shift, or for the whole event; one that is on neither is left out
+	const shownRows = $derived(
+		rosterRows.flatMap(({ position, slots }) => {
+			const slot = slots.find(
+				(slot) => !shiftOf(slot) || (shownShift && isShift(slot, shownShift))
+			);
+			return slot ? [{ positionId: position, position: slot, count: slots.length }] : [];
+		})
+	);
+	const anyUnsplit = $derived(eventPositions.some((slot) => !slot.shiftId));
 
 	const getAllPositions = (facility: any): any[] => {
 		let positions = [...facility.positions];
@@ -331,6 +413,29 @@
 	};
 </script>
 
+<!-- Takes away one shift, or with none given, the position and every shift it has -->
+{#snippet remove(positionId: string, shiftId: string | null, label: string)}
+	<form
+		method="POST"
+		action="?/removePosition"
+		use:enhance={() =>
+			async ({ result, update }) => {
+				if (result.type === 'success') await update();
+			}}
+		class="inline"
+	>
+		<input type="hidden" name="position" value={positionId} />
+		<input type="hidden" name="shiftId" value={shiftId ?? ''} />
+		<button
+			type="submit"
+			class="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:bg-red-500/20"
+		>
+			<IconClose class="h-4 w-4" />
+			{label}
+		</button>
+	</form>
+{/snippet}
+
 <svelte:head>
 	<title>Indy Center | {event?.name || 'Event'} - Positions</title>
 </svelte:head>
@@ -403,6 +508,7 @@
 		<!-- The dismiss action lives on the event page, beside the event's other actions -->
 		<BookingProblems
 			problems={data.bookingProblems}
+			{event}
 			dismissAction="/events/{event.id}?/dismissBookingProblems"
 			resyncAction={data.canResync ? '?/resyncBookings' : undefined}
 		/>
@@ -436,10 +542,30 @@
 	</div>
 {/if}
 
+{#if tooLongToBook && anyUnsplit && event.rosterType !== 'none' && eventPositions.length > 0}
+	<div class="mb-8">
+		<Alert level="caution" title="Split long positions into shifts">
+			This event runs over {MAX_BOOKING_HOURS} hours, the most the booking system takes. Controllers
+			on a position with no shifts won't be booked.
+		</Alert>
+	</div>
+{/if}
+
 <!-- Event Positions Panel -->
 <Panel title="Event Positions" icon={IconAccountGroup} mode="dark">
 	{#key eventPositions.length}
 		{#if eventPositions.length > 0}
+			{#if shownShift}
+				<div class="border-b border-slate-600 p-6">
+					<div class="mx-auto max-w-xl">
+						<ShiftPager {event} {shifts} {filled} current={shown} onchange={showShift} />
+					</div>
+					<p class="mt-3 text-center text-sm text-slate-400" aria-live="polite">
+						<Time value={shownShift.start} end={shownShift.end} show="datetime" /><br />
+						{zuluHours(shownShift)}
+					</p>
+				</div>
+			{/if}
 			<div class="overflow-hidden">
 				<table class="w-full">
 					<thead class="bg-slate-700/50">
@@ -463,10 +589,11 @@
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-slate-700/60">
-						{#each eventPositions as position}
+						{#each shownRows as { positionId, position, count } (positionId)}
+							{@const shift = shiftOf(position)}
 							<tr class="transition-colors hover:bg-slate-700/30">
 								<!-- Position Info -->
-								<td class="px-6 py-4">
+								<td class="px-6 py-4 align-top">
 									{#if true}
 										{@const posInfo = getPositionInfo(position.position)}
 										<div class="flex items-center gap-3">
@@ -486,11 +613,25 @@
 												</div>
 											{/if}
 										</div>
+										<div class="mt-3 flex flex-wrap items-center gap-3">
+											<Button
+												variant="secondary"
+												size="sm"
+												aria-label="Shifts for {positionName(positionId)}"
+												onclick={() => openShifts(positionId)}
+											>
+												<IconClock class="h-4 w-4" aria-hidden="true" />
+												{shift ? 'Edit shifts' : 'Add shifts'}
+											</Button>
+											{#if count > 1}
+												{@render remove(positionId, null, 'Remove all shifts')}
+											{/if}
+										</div>
 									{/if}
 								</td>
 
 								<!-- Requirements -->
-								<td class="px-6 py-4">
+								<td class="px-6 py-4 align-top">
 									<div class="text-sm">
 										{#if position.requiredCertifications && position.requiredCertifications.length > 0}
 											<div class="mb-2 flex flex-wrap gap-1">
@@ -517,6 +658,9 @@
 
 								<!-- Assignment -->
 								<td class="px-6 py-4">
+									{#if shifts.length > 0 && !shift}
+										<div class="mb-2 text-sm text-slate-300">Whole event</div>
+									{/if}
 									<form
 										method="POST"
 										action="?/updateAssignment"
@@ -524,6 +668,7 @@
 										class="block"
 									>
 										<input type="hidden" name="positionId" value={position.position} />
+										<input type="hidden" name="shiftId" value={position.shiftId ?? ''} />
 										<ControllerPicker
 											name="userId"
 											{users}
@@ -540,47 +685,25 @@
 													type="button"
 													class="text-sky-300 underline hover:text-sky-200"
 													aria-label="Change who monitors {positionName(position.position)}"
-													onclick={() => openTraining(position.position, userId, monitor)}
+													onclick={() => openTraining(position, userId, monitor)}
 												>
 													Change
 												</button>
 											{/if}
 										</div>
 									{/if}
-									{#if refused?.positionId === position.position}
+									{#if refused?.slot === slotKey(position.position, position.shiftId)}
 										<p class="mt-2 text-sm text-red-300" role="alert">{refused.message}</p>
 									{/if}
 								</td>
 
 								<!-- Actions -->
 								<td class="px-6 py-4 text-right">
-									<form
-										method="POST"
-										action="?/removePosition"
-										use:enhance={({ formData }) => {
-											const positionToRemove = formData.get('position') as string;
-
-											return async ({ result, update }) => {
-												if (result.type === 'success') {
-													// Manually remove from local state
-													eventPositions = eventPositions.filter(
-														(p) => p.position !== positionToRemove
-													);
-													await update();
-												}
-											};
-										}}
-										class="inline"
-									>
-										<input type="hidden" name="position" value={position.position} />
-										<button
-											type="submit"
-											class="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:bg-red-500/20"
-										>
-											<IconClose class="h-4 w-4" />
-											Remove
-										</button>
-									</form>
+									{@render remove(
+										position.position,
+										position.shiftId,
+										count > 1 ? 'Remove shift' : 'Remove'
+									)}
 								</td>
 							</tr>
 						{/each}
@@ -617,6 +740,19 @@
 	</Panel>
 </div>
 
+{#if shiftsFor && shiftsOpen}
+	{@const slots = data.event.positions.filter(({ position }) => position === shiftsFor)}
+	<ShiftsModal
+		bind:open={shiftsOpen}
+		{event}
+		position={{ id: shiftsFor, name: positionName(shiftsFor) }}
+		{slots}
+		others={rosterRows
+			.filter(({ position }) => position !== shiftsFor)
+			.map(({ position }) => ({ id: position, name: positionName(position) }))}
+	/>
+{/if}
+
 <!-- A student on a position they aren't certified for needs a monitor -->
 <TrainingModal bind:open={trainingOpen} title="Schedule as training">
 	{#if training}
@@ -627,10 +763,11 @@
 			use:enhance={scheduleTraining}
 			class="space-y-4"
 		>
-			<input type="hidden" name="positionId" value={training.positionId} />
+			<input type="hidden" name="positionId" value={training.slot.position} />
+			<input type="hidden" name="shiftId" value={training.slot.shiftId ?? ''} />
 			<input type="hidden" name="userId" value={training.userId} />
 			<p>
-				{getUserDisplayName(student)} isn't certified for {positionName(training.positionId)}. A
+				{getUserDisplayName(student)} isn't certified for {positionName(training.slot.position)}. A
 				mentor or instructor must monitor them, and it's booked as training instead of as an event.
 			</p>
 			{#if trainingError}
@@ -868,6 +1005,9 @@
 						eventId: event.id,
 						userId: null,
 						monitorUserId: null,
+						shiftId: null,
+						shiftStart: null,
+						shiftEnd: null,
 						user: null,
 						requiredCertifications: [],
 						requiredEndorsements: [],

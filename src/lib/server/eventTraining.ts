@@ -1,16 +1,18 @@
-import { and, eq, gt, lt, ne, notExists, or } from 'drizzle-orm';
+import { and, eq, gt, lt, ne, not, notExists, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { eventPositionsTable, eventsTable, type Event } from '$lib/db/schema/events';
 import { vatsimControllersTable } from '$lib/db/schema/vatsimControllers';
 import type { Database } from '$lib/server/db';
 import { memberName } from '$lib/members';
+import { overlapping, seconds } from '$lib/server/eventSlots';
 import type { CmsPosition } from '$lib/types/bookings';
 import { isMentor } from '$lib/utils/bookings';
 import { certifiedPositionIds, type Held } from '$lib/utils/eventSignUp';
+import { shiftMove, slotHours, type Hours, type Slot } from '$lib/utils/shifts';
 
 // Training on an event roster: a mentor or instructor on the events team can put a student on a
 // position they aren't certified for, with a mentor or instructor monitoring them. A monitor has
-// one student at a time, across every event whose hours overlap. The position is then booked as
+// one student at a time, across every event and shift whose hours overlap. The position is then booked as
 // training rather than as an event booking (see eventBookings).
 
 /** A mentor or instructor, as the monitor list shows them. `id` is their site account's. */
@@ -51,28 +53,18 @@ export const coversPosition = (catalogue: CmsPosition[], held: Held, positionId:
 		positionId
 	);
 
-type Hours = Pick<Event, 'startTime' | 'endTime'>;
-
 const other = alias(eventPositionsTable, 'other_position');
 
-// Positions of events with a roster whose hours overlap these. Back-to-back events don't.
-const during = ({ startTime, endTime }: Hours) =>
-	and(
-		ne(eventsTable.rosterType, 'none'),
-		lt(eventsTable.startTime, endTime),
-		gt(eventsTable.endTime, startTime)
-	);
+// When another slot runs, joined to its event: its shift, or the whole event
+const otherStart = sql`coalesce(${other.shiftStart}, ${eventsTable.startTime})`;
+const otherEnd = sql`coalesce(${other.shiftEnd}, ${eventsTable.endTime})`;
+const hasRoster = ne(eventsTable.rosterType, 'none');
 
 /**
- * True, in a position's update, when `monitorUserId` has no student on any other position during
- * the event. Part of the update itself, so two managers at once can't give a monitor two students.
+ * True, in a position's update, when `monitorUserId` has no student on any other slot during
+ * this one. Part of the update itself, so two managers at once can't give a monitor two students.
  */
-export const monitorIsFree = (
-	db: Database,
-	event: Event,
-	positionId: string,
-	monitorUserId: string
-) =>
+export const monitorIsFree = (db: Database, event: Event, slot: Slot, monitorUserId: string) =>
 	notExists(
 		db
 			.select({ position: other.position })
@@ -81,17 +73,51 @@ export const monitorIsFree = (
 			.where(
 				and(
 					eq(other.monitorUserId, monitorUserId),
-					or(ne(other.eventId, event.id), ne(other.position, positionId)),
-					during(event)
+					or(
+						ne(other.eventId, event.id),
+						ne(other.position, slot.position),
+						// A null shift ID isn't equal to anything in SQL, so it's matched by coalescing
+						not(eq(sql`coalesce(${other.shiftId}, '')`, slot.shiftId ?? ''))
+					),
+					hasRoster,
+					overlapping(otherStart, otherEnd, slotHours(slot, event))
 				)
 			)
 	);
 
+/** Another event where this monitor has a student during `hours`, if any. */
+export async function findBusyMonitor(
+	db: Database,
+	eventId: string,
+	monitorUserId: string,
+	hours: Hours
+) {
+	const [busy] = await db
+		.select({ eventName: eventsTable.name })
+		.from(other)
+		.innerJoin(eventsTable, eq(eventsTable.id, other.eventId))
+		.where(
+			and(
+				eq(other.monitorUserId, monitorUserId),
+				ne(other.eventId, eventId),
+				hasRoster,
+				overlapping(otherStart, otherEnd, hours)
+			)
+		)
+		.limit(1);
+	return busy;
+}
+
 /**
  * The first other event that one of this event's monitors would have a student at too, were this
- * event held at `hours`. Undefined when there is none.
+ * event held at `hours`, its shifts following as `shiftMove` says. Undefined when there is none.
  */
-export async function findMonitorClash(db: Database, eventId: string, hours: Hours) {
+export async function findMonitorClash(db: Database, event: Event, hours: Hours) {
+	const eventId = event.id;
+	const move = shiftMove(event, hours) / 1000;
+	const { shiftStart, shiftEnd } = eventPositionsTable;
+	const start = sql`coalesce(${shiftStart} + ${move}, ${seconds(hours.startTime)})`;
+	const end = sql`coalesce(${shiftEnd} + ${move}, ${seconds(hours.endTime)})`;
 	const [clash] = await db
 		.select({ monitorUserId: other.monitorUserId, eventName: eventsTable.name })
 		.from(eventPositionsTable)
@@ -100,7 +126,14 @@ export async function findMonitorClash(db: Database, eventId: string, hours: Hou
 			and(eq(other.monitorUserId, eventPositionsTable.monitorUserId), ne(other.eventId, eventId))
 		)
 		.innerJoin(eventsTable, eq(eventsTable.id, other.eventId))
-		.where(and(eq(eventPositionsTable.eventId, eventId), during(hours)))
+		.where(
+			and(
+				eq(eventPositionsTable.eventId, eventId),
+				hasRoster,
+				lt(otherStart, end),
+				gt(otherEnd, start)
+			)
+		)
 		.limit(1);
 	return clash;
 }

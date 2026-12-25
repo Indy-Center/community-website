@@ -8,7 +8,14 @@
 	type Props = {
 		entries: (Pick<
 			EventPositionLogEntry,
-			'id' | 'positionId' | 'userId' | 'action' | 'byUserId' | 'createdAt'
+			| 'id'
+			| 'positionId'
+			| 'userId'
+			| 'action'
+			| 'byUserId'
+			| 'createdAt'
+			| 'shiftStart'
+			| 'shiftEnd'
 		> & { user: Person | null; by: Person | null })[];
 		/** The position's name for a vNAS position ID, e.g. "Indianapolis Tower". */
 		positionName: (positionId: string) => string;
@@ -65,7 +72,14 @@
 				<tr>
 					<td>{dateOf(entry.createdAt)}</td>
 					<td><Time value={entry.createdAt} /></td>
-					<td>{positionName(entry.positionId)}</td>
+					<td>
+						{positionName(entry.positionId)}
+						{#if entry.shiftStart && entry.shiftEnd}
+							<div class="text-muted-foreground">
+								<Time value={entry.shiftStart} end={entry.shiftEnd} show="datetime" zone="zulu" />
+							</div>
+						{/if}
+					</td>
 					<td>{nameOf(entry.user, 'A removed member')}</td>
 					<td class={entry.action === 'deselected' ? 'text-destructive' : 'text-success'}>
 						{what(entry)}

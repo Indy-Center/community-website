@@ -36,6 +36,11 @@ export const eventPositionsTable = sqliteTable(
 		// Set when the holder is a student training on the position: the mentor or instructor
 		// monitoring them. Null for a controller certified on it.
 		monitorUserId: text('monitor_user_id'),
+		// Set when the position is split into shifts: this row is one of them, with its own hours.
+		// All null when the row is the position for the whole event.
+		shiftId: text('shift_id'),
+		shiftStart: integer('shift_start', { mode: 'timestamp' }),
+		shiftEnd: integer('shift_end', { mode: 'timestamp' }),
 		requiredCertifications: text('required_certifications', { mode: 'json' })
 			.notNull()
 			.default(sql`'[]'`)
@@ -82,6 +87,10 @@ export const eventBookingProblemsTable = sqliteTable(
 		// The position's callsign, when it could be worked out
 		callsign: text('callsign'),
 		cid: text('cid').notNull(),
+		// The shift it was for, when the position is split into shifts
+		shiftId: text('shift_id'),
+		shiftStart: integer('shift_start', { mode: 'timestamp' }),
+		shiftEnd: integer('shift_end', { mode: 'timestamp' }),
 		action: text('action', { enum: ['book', 'cancel', 'move'] }).notNull(),
 		// Which kind of failure it was (BookingErrorKind); 'unknown' for problems kept before kinds
 		kind: text('kind').$type<BookingErrorKind>().notNull().default(BookingErrorKind.UNKNOWN),
@@ -105,6 +114,9 @@ export const eventPositionLogTable = sqliteTable(
 		positionId: text('position_id').notNull(),
 		// The controller who took or left the position
 		userId: text('user_id').notNull(),
+		// The shift's hours, when the position is split into shifts
+		shiftStart: integer('shift_start', { mode: 'timestamp' }),
+		shiftEnd: integer('shift_end', { mode: 'timestamp' }),
 		action: text('action', { enum: ['selected', 'deselected'] }).notNull(),
 		// Who made the change: the controller themselves, or a manager
 		byUserId: text('by_user_id'),
