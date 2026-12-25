@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { ChannelSend } from '@indy-center/indy-larry-worker';
 import type { Database } from '$lib/server/db';
 import { expectNothingPrivate, seedMember, testDb } from '$lib/testing/db';
+import { cmsPosition } from '$lib/testing/bookings';
 import { callLoad } from '$lib/testing/site';
 import { LarryChannel } from '$lib/server/larry';
 import { actions, load } from './+page.server';
@@ -95,7 +96,9 @@ describe('/feedback', () => {
 });
 
 describe('submitting feedback', () => {
-	async function submit(fields: Record<string, string>) {
+	const catalogue = [cmsPosition('IND_F_APP', { radioName: 'Indianapolis Approach' })];
+
+	async function submit(fields: Record<string, string>, positions = catalogue) {
 		const queued: ChannelSend[] = [];
 		const user = await db.query.usersTable.findFirst({
 			where: (users, { eq }) => eq(users.id, 'user-casey')
@@ -105,7 +108,7 @@ describe('submitting feedback', () => {
 				method: 'POST',
 				body: new URLSearchParams(fields)
 			}),
-			locals: { db, user, roles: [] },
+			locals: { db, user, roles: [], positions: async () => positions },
 			url: new URL('https://flyindycenter.com/feedback'),
 			platform: { env: { LARRY: { enqueue: async (m: ChannelSend) => void queued.push(m) } } }
 		} as never);
@@ -116,7 +119,7 @@ describe('submitting feedback', () => {
 		const queued = await submit({
 			controllerId: 'user-jane',
 			rating: 'very_good',
-			position: 'IND_GND',
+			position: 'Indianapolis Approach',
 			status: 'approved'
 		});
 
@@ -124,9 +127,25 @@ describe('submitting feedback', () => {
 		expect(saved).toMatchObject({
 			controllerId: 'user-jane',
 			rating: 'very_good',
+			position: 'Indianapolis Approach',
 			status: 'pending'
 		});
 		expect(queued.map((m) => m.channel)).toEqual([LarryChannel.SENIOR_STAFF_ALERTS]);
 		expect(queued[0].buttons?.[0].url).toBe(`https://flyindycenter.com/admin/feedback/${saved.id}`);
+	});
+
+	it('refuses a position that is not on the list, saving and alerting nothing', async () => {
+		const fields = { controllerId: 'user-jane', rating: 'good' };
+		for (const position of ['', 'IND_F_APP', 'Somewhere Tower']) {
+			expect(await submit({ ...fields, position })).toEqual([]);
+		}
+		expect(await db.query.feedbackTable.findMany()).toEqual([]);
+	});
+
+	it('takes the position as text while the CMS catalogue is unavailable', async () => {
+		await submit({ controllerId: 'user-jane', rating: 'good', position: 'Indy Approach' }, []);
+
+		const [saved] = await db.query.feedbackTable.findMany();
+		expect(saved.position).toBe('Indy Approach');
 	});
 });

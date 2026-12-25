@@ -1,12 +1,13 @@
 import { feedbackSchema } from '$lib/forms/feedback';
 
-import { fail, superValidate } from 'sveltekit-superforms';
+import { fail, setError, superValidate } from 'sveltekit-superforms';
 import { zod4 } from 'sveltekit-superforms/adapters';
 import { feedbackTable } from '$lib/db/schema/feedback';
 import { eq } from 'drizzle-orm';
 import { usersTable } from '$lib/db/schema/users.js';
 import { enqueueWithLarry, newFeedbackAlert } from '$lib/server/discord';
 import { fetchAlertPeople } from '$lib/server/feedback';
+import { feedbackPositions } from '$lib/feedbackPositions';
 import { logger } from '$lib/server/logger';
 import { pickableShownMember, pickableShownMemberQuery } from '$lib/members';
 
@@ -47,6 +48,12 @@ export const actions = {
 
 		if (!form.valid) {
 			return fail(400, { form });
+		}
+
+		// With no catalogue to choose from, the form takes the position as text
+		const positions = feedbackPositions(await locals.positions());
+		if (positions.length && !positions.some((p) => p.radioName === form.data.position)) {
+			return setError(form, 'position', 'Please select a position from the list');
 		}
 
 		logger.info(
