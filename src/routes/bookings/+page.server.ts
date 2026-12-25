@@ -1,12 +1,12 @@
 import { readTimeZone } from '@indy-center/centerline-svelte/server';
-import { eq, inArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { fail, message, superValidate, setError } from 'sveltekit-superforms';
 import { zod4 } from 'sveltekit-superforms/adapters';
 import { vatsimControllersTable } from '$lib/db/schema/vatsimControllers';
 import { memberName, type PickableShownMember } from '$lib/members';
 import { bookingSchema, bookingUpdateSchema } from '$lib/forms/bookings';
 import { logger } from '$lib/server/logger';
-import { fetchEventNames } from '$lib/server/bookings';
+import { fetchBookingNames, fetchEventNames } from '$lib/server/bookings';
 import { BookingRefusedError } from '$lib/server/bookingsApi';
 import type { AtcBooking, BookingsClient, CmsPosition } from '$lib/types/bookings';
 import {
@@ -153,8 +153,9 @@ export const load = async ({ locals, cookies, setHeaders }) => {
 	const bookings = listed ?? [];
 
 	const mentor = isRostered(locals.user) && mentors(qualifications);
-	const [eventNames, students] = await Promise.all([
+	const [eventNames, names, students] = await Promise.all([
 		fetchEventNames(locals.db, bookings),
+		fetchBookingNames(locals.db, bookings),
 		mentor ? fetchStudents(locals.db, locals.user.cid) : ([] as PickableShownMember[])
 	]);
 
@@ -163,26 +164,6 @@ export const load = async ({ locals, cookies, setHeaders }) => {
 		isRostered(locals.user) && qualifications
 			? getBookablePositions(feed, qualifications.certification, qualifications.endorsements)
 			: [];
-
-	// Names depend on which CIDs booked, so this lookup has to follow the fetches above. The same
-	// rule as the roster: a preferred name they chose, else first and last name, with a
-	// privacy-flagged member's last name replaced by their CID. Anyone off the roster shows by CID.
-	const cids = [...new Set(bookings.map((booking) => String(booking.cid)))];
-	const members =
-		cids.length > 0
-			? await locals.db.query.vatsimControllersTable.findMany({
-					where: inArray(vatsimControllersTable.cid, cids),
-					columns: { cid: true, firstName: true, lastName: true, namePrivacy: true },
-					with: { user: { columns: { preferredName: true } } }
-				})
-			: [];
-
-	const names = Object.fromEntries(
-		members.map((member) => [
-			member.cid,
-			memberName({ ...member, preferredName: member.user?.preferredName })
-		])
-	);
 
 	const manageable = bookings
 		.filter((booking) => canManageBooking(booking, locals.user?.cid, locals.roles, mentor))

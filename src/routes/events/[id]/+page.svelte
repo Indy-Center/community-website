@@ -25,6 +25,7 @@
 	import IconHeadset from '~icons/mdi/headset';
 	import IconBullhorn from '~icons/mdi/bullhorn-outline';
 	import BriefingModal from '$lib/components/events/BriefingModal.svelte';
+	import EventBookings from '$lib/components/events/EventBookings.svelte';
 	import BookingProblems from '$lib/components/events/BookingProblems.svelte';
 	import { Alert } from '@indy-center/centerline-svelte';
 	import { LONG_EVENT_HOURS, longEventHours } from '$lib/config/events';
@@ -34,11 +35,7 @@
 
 	// With no roster, controllers may be sent to book positions for the event's hours. Signed-out
 	// visitors get the link too, since they may be controllers: /bookings has them sign in.
-	const showBookingLink =
-		event.bookingLink &&
-		event.rosterType === 'none' &&
-		event.endTime > new Date() &&
-		(!user || user.membership === 'controller');
+	const showBookingLink = data.takesBookings && (!user || user.membership === 'controller');
 
 	let positionRequestModal: Modal | null = $state(null);
 	let briefingOpen = $state(false);
@@ -302,7 +299,8 @@
 
 	<!-- Description and Positions -->
 	<div
-		class="grid grid-cols-1 gap-8 {supportsRosters(event.type) && event.rosterType !== 'none'
+		class="grid grid-cols-1 gap-8 {data.takesBookings ||
+		(supportsRosters(event.type) && event.rosterType !== 'none')
 			? 'lg:grid-cols-2'
 			: ''}"
 	>
@@ -314,6 +312,14 @@
 				</div>
 			</div>
 		</Panel>
+
+		<!-- What controllers have booked during an event with no roster -->
+		{#if data.takesBookings}
+			<EventBookings
+				bookings={data.bookedPositions}
+				showDates={event.endTime.getTime() - event.startTime.getTime() > 24 * 3600000}
+			/>
+		{/if}
 
 		<!-- Event Positions -->
 		{#if supportsRosters(event.type) && event.rosterType !== 'none'}

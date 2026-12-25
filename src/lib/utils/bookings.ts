@@ -541,6 +541,12 @@ export function findControllerConflict(
 	);
 }
 
+// Every booking that overlaps start–end, in roster order (Center down to Clearance), then by start
+export const bookingsDuring = (bookings: AtcBooking[], start: Date, end: Date) =>
+	bookings
+		.filter((booking) => overlaps(booking, start, end))
+		.sort((a, b) => comparePositions(a.callsign, b.callsign) || a.start.localeCompare(b.start));
+
 // Positions already booked at some point between start and end, keyed by callsign
 export function getBookedPositions(bookings: AtcBooking[], start: Date, end: Date) {
 	return new Map(

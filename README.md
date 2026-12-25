@@ -259,7 +259,9 @@ else, from the roster page. The rules are in `src/lib/utils/eventSignUp.ts`.
 On an event with no roster, the events team can tick **Let controllers book positions for this
 event** (`events.booking_link`). Until the event ends, its page then shows controllers, and visitors
 who haven't signed in, a **Book a Position** button that opens the `/bookings` form with the event's
-times filled in (`bookingHref` and `prefilledTimes` in `src/lib/utils/bookings.ts`).
+times filled in (`bookingHref` and `prefilledTimes` in `src/lib/utils/bookings.ts`). The page also
+lists every booking that overlaps the event, however it was made, so controllers can coordinate;
+who booked shows only to signed-in members, as on `/bookings`.
 
 ## Event briefings
 
