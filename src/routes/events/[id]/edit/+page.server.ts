@@ -1,12 +1,13 @@
 import { syncEvent } from '$lib/server/eventBookings';
 import { refreshBriefing } from '$lib/server/eventBriefing';
+import { findMonitorClash, readMentors } from '$lib/server/eventTraining';
 import { eventsTable } from '$lib/db/schema/events';
 import { eventSchema } from '$lib/forms/events';
 import { fetchEvents } from '$lib/server/vatsim/vatsimDataClient';
 import { canManageEvents } from '$lib/utils/permissions.js';
 import { redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
-import { fail, superValidate } from 'sveltekit-superforms';
+import { fail, setError, superValidate } from 'sveltekit-superforms';
 import { zod4 } from 'sveltekit-superforms/adapters';
 import { logger } from '$lib/server/logger';
 
@@ -64,6 +65,19 @@ export const actions = {
 		const before = await locals.db.query.eventsTable.findFirst({
 			where: eq(eventsTable.id, params.id)
 		});
+
+		// A monitor has one student at a time, so new hours can't put theirs at two events at once
+		const clash =
+			form.data.rosterType !== 'none' && (await findMonitorClash(locals.db, params.id, form.data));
+		if (clash) {
+			const monitor = (await readMentors(locals.db)).find(({ id }) => id === clash.monitorUserId);
+			setError(
+				form,
+				'startTime',
+				`${monitor?.name ?? 'A monitor on this roster'} is monitoring another student at "${clash.eventName}" then. Change the monitor first.`
+			);
+			return fail(400, { form, vatsimEvents: await fetchEvents() });
+		}
 
 		logger.info(`User ${locals.user?.id} updated event "${form.data.name}" (${params.id})`);
 		const [savedEvent] = await locals.db

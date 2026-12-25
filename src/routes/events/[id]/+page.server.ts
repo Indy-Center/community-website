@@ -51,7 +51,7 @@ export const load = async ({ locals, params, url }) => {
 			where: eq(eventsTable.id, params.id),
 			with: {
 				positions: {
-					with: { user: shownMemberQuery }
+					with: { user: shownMemberQuery, monitor: shownMemberQuery }
 				},
 				positionRequests: {
 					columns: { userId: true, comments: true, createdAt: true },
@@ -81,7 +81,9 @@ export const load = async ({ locals, params, url }) => {
 		...found,
 		positions: found.positions.map((position) => ({
 			...position,
-			user: position.user ? shownMember(position.user) : null
+			user: position.user ? shownMember(position.user) : null,
+			// Set while the holder is a student training on the position
+			monitor: position.monitor ? shownMember(position.monitor) : null
 		})),
 		positionRequests: found.positionRequests.map((request) => ({
 			...request,
@@ -435,6 +437,7 @@ export const actions = {
 			.update(eventPositionsTable)
 			.set({
 				userId: null,
+				monitorUserId: null,
 				updatedAt: new Date()
 			})
 			.where(

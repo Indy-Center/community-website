@@ -293,12 +293,14 @@ export const comparePositions = (a: string, b: string) =>
 
 // Folds each event's bookings into one stand-in booking, however many there are, so every event
 // looks the same and one with twenty positions is one block, not twenty. Everything else is left
-// as it was. `eventNames` is by event ID; an event we have no name for is called "Event".
+// as it was, a student training at an event included: that is a training booking like any other.
+// `eventNames` is by event ID; an event we have no name for is called "Event".
 export function groupEventBookings(bookings: AtcBooking[], eventNames: Record<string, string>) {
 	const byEvent = new Map<string, AtcBooking[]>();
 	for (const booking of bookings) {
 		const eventId = eventIdOf(booking.externalId);
-		if (eventId) byEvent.set(eventId, [...(byEvent.get(eventId) ?? []), booking]);
+		if (eventId && booking.type !== 'training')
+			byEvent.set(eventId, [...(byEvent.get(eventId) ?? []), booking]);
 	}
 
 	const grouped = new Set<AtcBooking>();

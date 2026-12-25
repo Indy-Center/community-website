@@ -363,6 +363,11 @@
 															<div class="font-medium text-white">
 																{getUserDisplayName(position.user)}
 															</div>
+															{#if position.monitor}
+																<div class="text-sm text-slate-400">
+																	Training, monitored by {getUserDisplayName(position.monitor)}
+																</div>
+															{/if}
 														</div>
 														{#if !isSignUpClosed(event) && hasControllerAccess && event.rosterType === 'open' && position.userId === userId}
 															<!-- User can unassign themselves -->

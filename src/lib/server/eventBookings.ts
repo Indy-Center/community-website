@@ -22,9 +22,10 @@ import {
 } from '$lib/utils/bookings';
 
 // Keeps event rosters on the booking calendar: a controller who holds an event position is booked
-// on its callsign, as an event booking, for the event's hours. A roster only holds positions once
-// it is out: an open roster when the event is published, an assigned one when its manager
-// publishes the roster. A booking the booking system refuses or can't take never fails the event
+// on its callsign, as an event booking, for the event's hours. A student training on the position
+// (it has a monitor, see eventTraining) is booked the same way, as a training booking. A roster
+// only holds positions once it is out: an open roster when the event is published, an assigned one
+// when its manager publishes the roster. A booking the booking system refuses or can't take never fails the event
 // action that triggered it: it's logged, kept as a problem the events team sees on the event (see
 // readBookingProblems), and posted to the tech team's bookings-alerts channel through Larry. A
 // manager can resync the event (resyncEvent) to put the calendar right once the cause is fixed.
@@ -51,7 +52,7 @@ export async function eventBookingId(eventId: string, positionId: string, cid: s
 /** Where failures are reported: Larry, and the site's address for the alert's link. */
 export type BookingAlerts = { larry: LarryBinding | undefined; origin: string };
 
-type Assigned = { positionId: string; cid: string };
+type Assigned = { positionId: string; cid: string; training?: boolean };
 type Action = EventBookingProblem['action'];
 
 async function assignedPositions(db: Database, eventId: string): Promise<Assigned[]> {
@@ -61,8 +62,28 @@ async function assignedPositions(db: Database, eventId: string): Promise<Assigne
 	});
 
 	return positions.flatMap((position) =>
-		position.user ? [{ positionId: position.position, cid: position.user.cid }] : []
+		position.user
+			? [
+					{
+						positionId: position.position,
+						cid: position.user.cid,
+						training: position.monitorUserId !== null
+					}
+				]
+			: []
 	);
+}
+
+// Whether a position's holder is a student training on it
+async function isTraining(db: Database, eventId: string, positionId: string) {
+	const position = await db.query.eventPositionsTable.findFirst({
+		where: and(
+			eq(eventPositionsTable.eventId, eventId),
+			eq(eventPositionsTable.position, positionId)
+		),
+		columns: { monitorUserId: true }
+	});
+	return !!position?.monitorUserId;
 }
 
 async function cidOf(db: Database, userId: string | null | undefined) {
@@ -193,13 +214,13 @@ class Run {
 	}
 }
 
-async function book(run: Run, { positionId, cid }: Assigned, client: BookingsClient) {
+async function book(run: Run, { positionId, cid, training }: Assigned, client: BookingsClient) {
 	const callsign = await run.callsignOf(positionId);
 	await client.createBooking({
 		externalId: await eventBookingId(run.event.id, positionId, cid),
 		cid: Number(cid),
 		callsign,
-		type: 'event',
+		type: training ? 'training' : 'event',
 		start: run.event.startTime,
 		end: run.event.endTime
 	});
@@ -252,7 +273,8 @@ export async function syncAssignment(
 			await run.attempt(held, 'cancel', () => cancel(client, event.id, held));
 		}
 		if (next) {
-			const held = { positionId, cid: next };
+			const training = await isTraining(db, event.id, positionId);
+			const held = { positionId, cid: next, training };
 			await run.attempt(held, 'book', () => book(run, held, client));
 		}
 	});

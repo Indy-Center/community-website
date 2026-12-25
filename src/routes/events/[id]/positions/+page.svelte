@@ -19,9 +19,72 @@
 	import EventPositionLog from '$lib/components/events/EventPositionLog.svelte';
 	import IconHistory from '~icons/mdi/history';
 	import IconSync from '~icons/mdi/calendar-sync';
-	import { Alert } from '@indy-center/centerline-svelte';
+	import {
+		Alert,
+		Button,
+		Field,
+		Modal as TrainingModal,
+		Select
+	} from '@indy-center/centerline-svelte';
+	import type { SubmitFunction } from '@sveltejs/kit';
 
 	let { data, form } = $props();
+
+	// Why the last assignment was refused, shown under that position's picker
+	let refused = $state<{ positionId: string; message: string } | null>(null);
+
+	// Putting a student on a position they aren't certified for, or changing who monitors them
+	let training = $state<{ positionId: string; userId: string } | null>(null);
+	let trainingOpen = $state(false);
+	let monitorUserId = $state('');
+	let trainingError = $state<string>();
+	let scheduling = $state(false);
+	const student = $derived(data.users.find((user) => user.id === training?.userId));
+	// Nobody monitors themselves
+	const monitors = $derived(data.mentors.filter((mentor) => mentor.id !== training?.userId));
+
+	function openTraining(positionId: string, userId: string, monitor?: string | null) {
+		training = { positionId, userId };
+		monitorUserId = monitor ?? '';
+		trainingError = undefined;
+		trainingOpen = true;
+	}
+
+	const assign: SubmitFunction = ({ formData }) => {
+		const positionId = String(formData.get('positionId'));
+		refused = null;
+		return async ({ result, update }) => {
+			if (result.type === 'success') {
+				await update({ reset: false });
+			} else if (result.type === 'failure' && result.data?.needsMonitor) {
+				openTraining(positionId, String(formData.get('userId')));
+			} else if (result.type === 'failure' || result.type === 'error') {
+				const message = result.type === 'failure' ? result.data?.error : undefined;
+				refused = {
+					positionId,
+					message: message ?? "The position couldn't be changed. Please try again."
+				};
+			}
+		};
+	};
+
+	const scheduleTraining: SubmitFunction = () => {
+		scheduling = true;
+		trainingError = undefined;
+		return async ({ result, update }) => {
+			if (result.type === 'success') {
+				await update({ reset: false });
+				trainingOpen = false;
+			} else if (result.type === 'failure' || result.type === 'error') {
+				const message = result.type === 'failure' ? result.data?.error : undefined;
+				trainingError = message ?? "The training couldn't be scheduled. Please try again.";
+			}
+			scheduling = false;
+		};
+	};
+
+	const monitorName = (id: string) =>
+		data.mentors.find((mentor) => mentor.id === id)?.name ?? 'a former mentor';
 
 	let resyncing = $state(false);
 
@@ -457,13 +520,7 @@
 									<form
 										method="POST"
 										action="?/updateAssignment"
-										use:enhance={() => {
-											return async ({ result, update }) => {
-												if (result.type === 'success') {
-													await update({ reset: false });
-												}
-											};
-										}}
+										use:enhance={assign}
 										class="block"
 									>
 										<input type="hidden" name="positionId" value={position.position} />
@@ -474,6 +531,25 @@
 											onselect={(form) => form?.requestSubmit()}
 										/>
 									</form>
+									{#if position.userId && position.monitorUserId}
+										{@const { userId, monitorUserId: monitor } = position}
+										<div class="mt-2 flex items-center gap-2 text-sm text-slate-400">
+											<span>Training, monitored by {monitorName(monitor)}</span>
+											{#if data.canScheduleTraining}
+												<button
+													type="button"
+													class="text-sky-300 underline hover:text-sky-200"
+													aria-label="Change who monitors {positionName(position.position)}"
+													onclick={() => openTraining(position.position, userId, monitor)}
+												>
+													Change
+												</button>
+											{/if}
+										</div>
+									{/if}
+									{#if refused?.positionId === position.position}
+										<p class="mt-2 text-sm text-red-300" role="alert">{refused.message}</p>
+									{/if}
 								</td>
 
 								<!-- Actions -->
@@ -540,6 +616,45 @@
 		<EventPositionLog entries={data.positionLog} {positionName} />
 	</Panel>
 </div>
+
+<!-- A student on a position they aren't certified for needs a monitor -->
+<TrainingModal bind:open={trainingOpen} title="Schedule as training">
+	{#if training}
+		<form
+			id="training-form"
+			method="POST"
+			action="?/updateAssignment"
+			use:enhance={scheduleTraining}
+			class="space-y-4"
+		>
+			<input type="hidden" name="positionId" value={training.positionId} />
+			<input type="hidden" name="userId" value={training.userId} />
+			<p>
+				{getUserDisplayName(student)} isn't certified for {positionName(training.positionId)}. A
+				mentor or instructor must monitor them, and it's booked as training instead of as an event.
+			</p>
+			{#if trainingError}
+				<Alert level="danger" title="Not scheduled">{trainingError}</Alert>
+			{/if}
+			<Field label="Monitored by" hint="Each monitor can have one student at a time." required>
+				{#snippet children(control)}
+					<Select {...control} name="monitorUserId" bind:value={monitorUserId}>
+						<option value="" disabled>Choose a mentor or instructor</option>
+						{#each monitors as mentor (mentor.id)}
+							<option value={mentor.id}>{mentor.name}</option>
+						{/each}
+					</Select>
+				{/snippet}
+			</Field>
+		</form>
+	{/if}
+	{#snippet actions()}
+		<Button variant="secondary" onclick={() => (trainingOpen = false)}>Cancel</Button>
+		<Button type="submit" form="training-form" disabled={scheduling}>
+			{scheduling ? 'Scheduling…' : 'Schedule training'}
+		</Button>
+	{/snippet}
+</TrainingModal>
 
 <!-- Enhanced Add Positions Modal -->
 <Modal title="Add Positions" bind:this={modal}>
@@ -752,6 +867,7 @@
 						position,
 						eventId: event.id,
 						userId: null,
+						monitorUserId: null,
 						user: null,
 						requiredCertifications: [],
 						requiredEndorsements: [],

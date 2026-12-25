@@ -1,0 +1,1 @@
+ALTER TABLE `event_positions` ADD `monitor_user_id` text;

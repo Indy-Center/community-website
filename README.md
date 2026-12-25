@@ -545,6 +545,11 @@ through `src/lib/server/bookingsApi.ts`; see the settings above and the fake bel
   position for the event's hours, as an `event` booking (`src/lib/server/eventBookings.ts`).
   Changes to the roster, the event's hours or its publishing follow; these bookings are changed
   from the event, not from `/bookings`.
+- **Training at events.** Edit Positions only takes controllers certified on the position. For
+  anyone else, a mentor (as above) on the events team can schedule them as training and must choose a
+  mentor to monitor them (`src/lib/server/eventTraining.ts`). A monitor has one student at a time,
+  across every event whose hours overlap. The position is then a `training` booking, shown on its own
+  rather than in the event's block; it still follows the roster and is changed from the event.
 - **Reminders.** The five-minute cron DMs each booked controller through Larry three hours before
   their booking starts (`src/lib/server/triggers/remindBookings.ts`).
 - **What the booking system holds for us.** The **Read our booking positions** workflow (Actions tab,

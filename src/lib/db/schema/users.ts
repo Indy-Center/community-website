@@ -44,5 +44,5 @@ export const userRelations = relations(usersTable, ({ many, one }) => ({
 		references: [vatsimControllersTable.cid]
 	}),
 	roles: many(userRolesTable),
-	eventPositions: many(eventPositionsTable)
+	eventPositions: many(eventPositionsTable, { relationName: 'holder' })
 }));

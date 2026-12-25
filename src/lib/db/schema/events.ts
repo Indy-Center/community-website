@@ -33,6 +33,9 @@ export const eventPositionsTable = sqliteTable(
 		eventId: text('event_id').notNull(),
 		position: text('position').notNull(),
 		userId: text('filled_by_user_id'),
+		// Set when the holder is a student training on the position: the mentor or instructor
+		// monitoring them. Null for a controller certified on it.
+		monitorUserId: text('monitor_user_id'),
 		requiredCertifications: text('required_certifications', { mode: 'json' })
 			.notNull()
 			.default(sql`'[]'`)
@@ -142,7 +145,13 @@ export const eventPositionRelations = relations(eventPositionsTable, ({ one }) =
 	}),
 	user: one(usersTable, {
 		fields: [eventPositionsTable.userId],
-		references: [usersTable.id]
+		references: [usersTable.id],
+		relationName: 'holder'
+	}),
+	monitor: one(usersTable, {
+		fields: [eventPositionsTable.monitorUserId],
+		references: [usersTable.id],
+		relationName: 'monitor'
 	})
 }));
 
