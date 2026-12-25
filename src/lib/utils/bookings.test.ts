@@ -283,6 +283,14 @@ describe('groupEventBookings', () => {
 		expect(eventIdOf(null)).toBeNull();
 	});
 
+	it('leaves a student training at the event as a training booking of its own', () => {
+		const student = eventBooking(2, EVENT, { type: 'training' });
+		const grouped = groupEventBookings([eventBooking(1), student], names);
+
+		expect(grouped).toHaveLength(2);
+		expect(grouped).toContainEqual(student);
+	});
+
 	it('folds an event with enough positions into one block that lists them', () => {
 		const grouped = groupEventBookings(
 			[1, 2, 3, 4, 5].map((n) => eventBooking(n)),

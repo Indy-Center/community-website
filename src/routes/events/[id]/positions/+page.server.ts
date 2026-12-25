@@ -6,8 +6,14 @@ import { fetchArtccInformation } from '$lib/server/vatsim/vnasDataClient.js';
 import { superValidate } from 'sveltekit-superforms';
 import { zod4 } from 'sveltekit-superforms/adapters';
 import { z } from 'zod';
-import { readAvailableCredentials } from '$lib/server/roster';
-import { memberNameColumns, memberPickerColumns } from '$lib/members';
+import { readAvailableCredentials, readHeldCredentials } from '$lib/server/roster';
+import {
+	coversPosition,
+	monitorIsFree,
+	readIsMentor,
+	readMentors
+} from '$lib/server/eventTraining';
+import { memberName, memberNameColumns, memberPickerColumns } from '$lib/members';
 import {
 	readBookingProblems,
 	resyncEvent,
@@ -56,11 +62,20 @@ export const load = async ({ locals, params, depends }) => {
 		orderBy: (users, { asc }) => [asc(users.firstName), asc(users.lastName)]
 	});
 
-	const [artccInformation, credentials, bookingProblems, positionLog] = await Promise.all([
+	const [
+		artccInformation,
+		credentials,
+		bookingProblems,
+		positionLog,
+		mentors,
+		canScheduleTraining
+	] = await Promise.all([
 		fetchArtccInformation(),
 		readAvailableCredentials(locals.db),
 		readBookingProblems(locals.db, params.id),
-		readPositionLog(locals.db, params.id)
+		readPositionLog(locals.db, params.id),
+		readMentors(locals.db),
+		readIsMentor(locals.db, locals.user)
 	]);
 
 	return {
@@ -70,6 +85,9 @@ export const load = async ({ locals, params, depends }) => {
 		artccInformation,
 		bookingProblems,
 		positionLog,
+		// Who can monitor a student, and whether this manager may put one on a position
+		mentors,
+		canScheduleTraining,
 		// Resync needs the booking system
 		canResync: !!locals.bookings
 	};
@@ -96,8 +114,70 @@ function resyncMessage(done: ResyncSummary): { level: 'success' | 'caution'; mes
 
 const updateAssignmentSchema = z.object({
 	positionId: z.string().min(1),
-	userId: z.string().optional().nullable()
+	userId: z.string().optional().nullable(),
+	// Who monitors them, when they are a student training on the position
+	monitorUserId: z.string().optional().nullable()
 });
+
+/**
+ * Who a manager is putting on a position, checked: a controller certified on it (no monitor), or a
+ * student training on it. Only a mentor or instructor can schedule a student, and another must
+ * monitor them. `needsMonitor` asks the page for one.
+ */
+async function checkAssignee(
+	locals: App.Locals,
+	positionId: string,
+	userId: string,
+	monitorUserId: string | null | undefined
+): Promise<
+	| { ok: true; monitorUserId: string | null }
+	| { ok: false; status: number; error: string; needsMonitor?: boolean }
+> {
+	const [member, catalogue] = await Promise.all([
+		locals.db.query.usersTable.findFirst({
+			where: (users, { eq }) => eq(users.id, userId),
+			columns: { cid: true, firstName: true, lastName: true, preferredName: true }
+		}),
+		locals.positions()
+	]);
+	if (!member) return { ok: false, status: 400, error: 'That member no longer exists.' };
+	if (catalogue.length === 0) {
+		return {
+			ok: false,
+			status: 503,
+			error: "We couldn't check certifications right now. Please try again later."
+		};
+	}
+
+	const held = await readHeldCredentials(locals.db, member.cid);
+	if (coversPosition(catalogue, held, positionId)) return { ok: true, monitorUserId: null };
+
+	const uncertified = `${memberName(member)} isn't certified for this position.`;
+	if (!held) {
+		return {
+			ok: false,
+			status: 400,
+			error: `${uncertified} They aren't on the roster, so they can't train on it either.`
+		};
+	}
+	if (!(await readIsMentor(locals.db, locals.user))) {
+		return {
+			ok: false,
+			status: 403,
+			error: `${uncertified} Only a mentor or instructor can schedule them on it, as training.`
+		};
+	}
+	if (!monitorUserId) {
+		return { ok: false, status: 400, error: 'Choose who monitors them.', needsMonitor: true };
+	}
+	if (monitorUserId === userId) {
+		return { ok: false, status: 400, error: "A student can't monitor themselves." };
+	}
+	if (!(await readMentors(locals.db)).some(({ id }) => id === monitorUserId)) {
+		return { ok: false, status: 400, error: 'The monitor must be a mentor or instructor.' };
+	}
+	return { ok: true, monitorUserId };
+}
 
 const addPositionSchema = z.object({
 	position: z.array(z.string().min(1)).min(1)
@@ -129,37 +209,60 @@ export const actions = {
 				columns: { userId: true }
 			})
 		]);
+		if (!event || !previous) {
+			return fail(404, { form, error: 'That position is no longer on this event.' });
+		}
 
-		await locals.db
+		let monitorUserId: string | null = null;
+		if (form.data.userId) {
+			const { positionId, userId } = form.data;
+			const checked = await checkAssignee(locals, positionId, userId, form.data.monitorUserId);
+			if (!checked.ok) {
+				const { status, error, needsMonitor = false } = checked;
+				return fail(status, { form, error, needsMonitor });
+			}
+			monitorUserId = checked.monitorUserId;
+		}
+
+		const updated = await locals.db
 			.update(eventPositionsTable)
 			.set({
 				userId: form.data.userId || null,
+				monitorUserId,
 				updatedAt: new Date()
 			})
 			.where(
 				and(
 					eq(eventPositionsTable.position, form.data.positionId),
-					eq(eventPositionsTable.eventId, params.id)
+					eq(eventPositionsTable.eventId, params.id),
+					monitorUserId
+						? monitorIsFree(locals.db, event, form.data.positionId, monitorUserId)
+						: undefined
 				)
-			);
+			)
+			.returning({ position: eventPositionsTable.position });
+		if (updated.length === 0) {
+			return fail(409, {
+				form,
+				error: 'That monitor already has a student during this event. Choose someone else.'
+			});
+		}
 
-		const change = { previousUserId: previous?.userId, userId: form.data.userId || null };
+		const change = { previousUserId: previous.userId, userId: form.data.userId || null };
 		await logPositionChange(locals.db, params.id, form.data.positionId, {
 			...change,
 			byUserId: locals.session?.userId ?? null
 		});
 
 		// Once the roster is out, changes to it follow onto the booking calendar
-		if (event) {
-			await syncAssignment(
-				locals.bookings,
-				locals.db,
-				event,
-				form.data.positionId,
-				change,
-				alertsFor(platform, url)
-			);
-		}
+		await syncAssignment(
+			locals.bookings,
+			locals.db,
+			event,
+			form.data.positionId,
+			change,
+			alertsFor(platform, url)
+		);
 
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);
 

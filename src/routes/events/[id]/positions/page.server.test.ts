@@ -16,7 +16,7 @@ import { Role } from '$lib/utils/permissions';
 import { actions, load } from './+page.server';
 import { eventsTable } from '$lib/db/schema/events';
 import { BookingErrorKind } from '$lib/bookingErrors';
-import { stubBookingsClient } from '$lib/testing/bookings';
+import { cmsPosition, stubBookingsClient } from '$lib/testing/bookings';
 import { fakeLarry } from '$lib/testing/larry';
 
 vi.mock('$lib/server/vatsim/vnasDataClient.js', () => ({
@@ -116,7 +116,8 @@ describe('/events/[id]/positions actions', () => {
 				roles: [Role.CAN_MANAGE_EVENTS],
 				user: { id: 'user-manager' },
 				session: { userId: 'user-manager' },
-				positions: async () => []
+				// IND_APP isn't in it, so what that position requires is unknown and anyone may be put on it
+				positions: async () => [cmsPosition('IND_TWR')]
 			},
 			...extra
 		}) as never;

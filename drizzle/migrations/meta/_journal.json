@@ -162,6 +162,13 @@
 			"when": 1798178083074,
 			"tag": "0022_briefing_time_and_place",
 			"breakpoints": true
+		},
+		{
+			"idx": 23,
+			"version": "6",
+			"when": 1798179176422,
+			"tag": "0023_event_training_monitor",
+			"breakpoints": true
 		}
 	]
 }
