@@ -155,6 +155,13 @@
 			"when": 1798175666541,
 			"tag": "0021_event_booking_link",
 			"breakpoints": true
+		},
+		{
+			"idx": 22,
+			"version": "6",
+			"when": 1798178083074,
+			"tag": "0022_briefing_time_and_place",
+			"breakpoints": true
 		}
 	]
 }

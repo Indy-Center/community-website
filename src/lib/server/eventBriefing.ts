@@ -20,6 +20,7 @@ import {
 	mentionedUsers,
 	rosterSections,
 	type BriefingEvent,
+	type BriefingSession,
 	type RosterEntry
 } from '$lib/utils/briefing';
 
@@ -156,7 +157,32 @@ async function saveBriefing(db: Database, row: EventBriefing) {
 		.onConflictDoUpdate({ target: eventBriefingsTable.eventId, set: row });
 }
 
-type BriefingInput = { text: string; briefUrl: string | null };
+type BriefingInput = {
+	text: string;
+	briefUrl: string | null;
+	/** When and where controllers are briefed, or none. */
+	session?: BriefingSession | null;
+};
+
+const sessionColumns = (session: BriefingInput['session']) => ({
+	briefingTime: session?.time ?? null,
+	briefingPlace: session?.place ?? null
+});
+
+/** The briefing's time and place as kept, or null when it has none. */
+export const sessionOf = (briefing: EventBriefing | undefined): BriefingSession | null =>
+	briefing?.briefingTime && briefing.briefingPlace
+		? { time: briefing.briefingTime, place: briefing.briefingPlace }
+		: null;
+
+// Controllers are briefed before the event, so a later time is a mistyped one
+const sessionTooLate = (event: Event, session: BriefingInput['session']) =>
+	!!session && session.time > event.startTime;
+const TOO_LATE = {
+	ok: false as const,
+	status: 400,
+	message: "The controller briefing can't be after the event starts. Check its date and time."
+};
 
 const cleanText = (text: string) => text.replace(/\r\n?/g, '\n').trim();
 
@@ -179,6 +205,7 @@ export async function saveBriefingDraft(
 	if (event.endTime <= new Date()) {
 		return { ok: false, status: 400, message: 'This event has ended, so it takes no briefing.' };
 	}
+	if (sessionTooLate(event, input.session)) return TOO_LATE;
 	if (isPosted(briefing)) {
 		return {
 			ok: false,
@@ -191,6 +218,7 @@ export async function saveBriefingDraft(
 		eventId,
 		text: cleanText(input.text),
 		briefUrl: input.briefUrl,
+		...sessionColumns(input.session),
 		messageIds: [],
 		sentAt: null,
 		updatedAt: new Date()
@@ -224,10 +252,12 @@ export async function sendBriefing(
 		return { ok: false, status: 400, message: 'This event has ended, so it takes no briefing.' };
 	}
 
+	if (sessionTooLate(event, input.session)) return TOO_LATE;
+
 	const text = cleanText(input.text);
 	const { ids, missed } = await readDiscordAccounts(larry, roster);
 	const { briefingEvent, sections, fixed } = briefingDraft(event, roster, catalogue, origin, ids);
-	const over = briefingLength(fixed, text) - DISCORD_LIMIT;
+	const over = briefingLength(fixed, text, input.session) - DISCORD_LIMIT;
 	if (over > 0) {
 		return {
 			ok: false,
@@ -239,7 +269,8 @@ export async function sendBriefing(
 	const posted = isPosted(briefing);
 	let messageIds: string[];
 	try {
-		messageIds = await postMessages(larry, composeBriefing(briefingEvent, text, sections), {
+		const post = { ...briefingEvent, session: input.session };
+		messageIds = await postMessages(larry, composeBriefing(post, text, sections), {
 			postedIds: briefing?.messageIds ?? [],
 			briefUrl: input.briefUrl,
 			ping: !posted,
@@ -259,6 +290,7 @@ export async function sendBriefing(
 		eventId,
 		text,
 		briefUrl: input.briefUrl,
+		...sessionColumns(input.session),
 		messageIds,
 		sentAt: briefing?.sentAt ?? now,
 		updatedAt: now
@@ -297,7 +329,11 @@ export async function refreshBriefing(
 			origin,
 			ids
 		);
-		const messages = composeBriefing(briefingEvent, briefing.text, sections);
+		const messages = composeBriefing(
+			{ ...briefingEvent, session: sessionOf(briefing) },
+			briefing.text,
+			sections
+		);
 		if (messages[0].length > DISCORD_LIMIT) {
 			logger.warn(`The briefing for event ${eventId} no longer fits a message; not edited`);
 			return;

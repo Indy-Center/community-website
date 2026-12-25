@@ -1,8 +1,17 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
-	import { Alert, Button, Field, Input, Modal, Textarea } from '@indy-center/centerline-svelte';
-	import { briefingLength, DISCORD_LIMIT } from '$lib/utils/briefing';
+	import {
+		Alert,
+		Button,
+		Checkbox,
+		DateTimeInput,
+		Field,
+		Input,
+		Modal,
+		Textarea
+	} from '@indy-center/centerline-svelte';
+	import { briefingLength, DISCORD_LIMIT, type BriefingSession } from '$lib/utils/briefing';
 
 	type Props = {
 		/**
@@ -14,6 +23,8 @@
 			draft: boolean;
 			text: string;
 			briefUrl: string;
+			/** When and where controllers are briefed, if set. */
+			session: BriefingSession | null;
 			fixedLength: number;
 		};
 		open: boolean;
@@ -24,10 +35,15 @@
 	// What was sent or drafted last, to edit; a fresh briefing otherwise
 	let text = $state(briefing.text);
 	let briefUrl = $state(briefing.briefUrl);
+	let hasSession = $state(!!briefing.session);
+	let sessionTime = $state(briefing.session?.time.toISOString());
+	let sessionPlace = $state(briefing.session?.place ?? '');
 	// Which button is working: saving the draft, or sending
 	let busy = $state<'draft' | 'send' | null>(null);
 	let error = $state<string>();
 	let urlError = $state<string>();
+	let timeError = $state<string>();
+	let placeError = $state<string>();
 	// Who the ping couldn't reach, once it's sent; null until then
 	let missed = $state<string[] | null>(null);
 	let sentNew = $state(false);
@@ -35,7 +51,10 @@
 
 	// The title, start time and roster (each controller at their longest mention) are counted
 	// already: the briefing gets the rest
-	const left = $derived(DISCORD_LIMIT - briefingLength(briefing.fixedLength, text));
+	const session = $derived(
+		hasSession && sessionTime ? { time: new Date(sessionTime), place: sessionPlace } : null
+	);
+	const left = $derived(DISCORD_LIMIT - briefingLength(briefing.fixedLength, text, session));
 	const countText = $derived(
 		left >= 0
 			? `${left} ${left === 1 ? 'character' : 'characters'} left`
@@ -48,7 +67,7 @@
 		const saving = action.search.includes('saveBriefingDraft');
 		busy = saving ? 'draft' : 'send';
 		error = undefined;
-		urlError = undefined;
+		urlError = timeError = placeError = undefined;
 		missed = null;
 		drafted = false;
 		const firstSend = !briefing.sent;
@@ -65,7 +84,10 @@
 				await update({ reset: false });
 			} else if (result.type === 'failure') {
 				error = result.data?.briefing?.message ?? failed;
-				urlError = result.data?.form?.errors?.briefUrl?.[0];
+				const errors = result.data?.form?.errors;
+				urlError = errors?.briefUrl?.[0];
+				timeError = errors?.sessionTime?.[0];
+				placeError = errors?.sessionPlace?.[0];
 			} else if (result.type === 'error') {
 				error = `${failed} Try again in a moment.`;
 			}
@@ -136,6 +158,34 @@
 			{countText}
 		</p>
 		<p class="sr-only" aria-live="polite">{announced}</p>
+
+		<!-- Shown in the post under the event's start -->
+		<div>
+			<Checkbox
+				name="hasSession"
+				label="Controllers are briefed before the event"
+				bind:checked={hasSession}
+			/>
+			{#if hasSession}
+				<div class="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<Field label="Briefing date and time" error={timeError} required>
+						{#snippet children(control)}
+							<DateTimeInput {...control} name="sessionTime" bind:value={sessionTime} />
+						{/snippet}
+					</Field>
+					<Field
+						label="Briefing location"
+						hint="Such as a TeamSpeak or Discord channel."
+						error={placeError}
+						required
+					>
+						{#snippet children(control)}
+							<Input {...control} name="sessionPlace" maxlength={100} bind:value={sessionPlace} />
+						{/snippet}
+					</Field>
+				</div>
+			{/if}
+		</div>
 
 		<Field
 			label="Link to the brief"
