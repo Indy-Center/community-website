@@ -171,7 +171,7 @@ describe('composeBriefing', () => {
 
 		expect(post.split('\n').slice(1, 3)).toEqual([
 			'Event starts at <t:1796511600:f> (<t:1796511600:R>)',
-			`Controller briefing at <t:1796509800:f> (<t:1796509800:R>): ${escapeMentions('TeamSpeak @everyone')}`
+			`Verbal Brief at <t:1796509800:f> (<t:1796509800:R>): ${escapeMentions('TeamSpeak @everyone')}`
 		]);
 		expect(post).not.toContain('@everyone');
 		expect(post).toHaveLength(briefingLength(fixedLength(event, sections), 'Hello.', session));
