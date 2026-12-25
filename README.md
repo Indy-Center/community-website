@@ -302,8 +302,9 @@ When the booking system won't book, cancel or move an event position, the roster
 saves. The error is kept in `event_booking_problems` (`src/lib/server/eventBookings.ts`). Event
 managers see it in a banner on the event page and on Edit Positions, with a button to copy the
 errors for the tech team. A problem clears when that position next syncs for the same
-controller, or when a manager dismisses it. Events longer than 18 hours (`LONG_EVENT_HOURS`) get a
-warning on the form and the event page, since a long event is often a mistyped date.
+controller, or when a manager dismisses it. An event longer than 18 hours (`LONG_EVENT_HOURS`)
+gets a warning on its form, since that is often a mistyped date. Its page only warns while a
+position on it runs that long, with no shifts.
 
 ## Vars and secrets for the CMS
 
