@@ -272,7 +272,7 @@ short name, less the facility's ID (`DR1` under SDF, not `SDF DR1`). An optional
 shows as an "Open brief" button. The modal's counter takes everything but the text off Discord's
 2000 characters, so a briefing is always sent as one message.
 
-Ticking "Controllers are briefed before the event" sets when and where that briefing is. The post
+Ticking "Verbal Brief" sets when and where that briefing is. The post
 gives it under the event's start, each reader seeing their own time. It is kept with the draft or the
 post, in `event_briefings`.
 

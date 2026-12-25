@@ -175,13 +175,13 @@ export const sessionOf = (briefing: EventBriefing | undefined): BriefingSession 
 		? { time: briefing.briefingTime, place: briefing.briefingPlace }
 		: null;
 
-// Controllers are briefed before the event, so a later time is a mistyped one
+// The verbal brief comes before the event, so a later time is a mistyped one
 const sessionTooLate = (event: Event, session: BriefingInput['session']) =>
 	!!session && session.time > event.startTime;
 const TOO_LATE = {
 	ok: false as const,
 	status: 400,
-	message: "The controller briefing can't be after the event starts. Check its date and time."
+	message: "The verbal brief can't be after the event starts. Check its date and time."
 };
 
 const cleanText = (text: string) => text.replace(/\r\n?/g, '\n').trim();

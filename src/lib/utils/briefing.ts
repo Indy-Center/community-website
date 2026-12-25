@@ -36,7 +36,7 @@ export type BriefingEvent = {
 	session?: BriefingSession | null;
 };
 
-/** The controller briefing itself, held before the event: when, and where. */
+/** The verbal brief itself, held before the event: when, and where. */
 export type BriefingSession = { time: Date; place: string };
 
 /**
@@ -118,7 +118,7 @@ function discordTime(time: Date) {
 }
 
 const sessionLine = ({ time, place }: BriefingSession) =>
-	`Controller briefing at ${discordTime(time)}: ${escapeMentions(place).trim()}`;
+	`Verbal Brief at ${discordTime(time)}: ${escapeMentions(place).trim()}`;
 
 function header(event: BriefingEvent) {
 	// Brackets would end the link's text early

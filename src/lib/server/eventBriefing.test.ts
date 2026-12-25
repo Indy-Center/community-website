@@ -215,7 +215,7 @@ describe("a briefing's time and place", () => {
 	});
 	const sendWith = (value: ReturnType<typeof input>) =>
 		sendBriefing(binding(), db, catalogue, EVENT_ID, value, ORIGIN);
-	const LINE = /\nController briefing at <t:\d+:f> \(<t:\d+:R>\): TeamSpeak, Event Briefing\n/;
+	const LINE = /\nVerbal Brief at <t:\d+:f> \(<t:\d+:R>\): TeamSpeak, Event Briefing\n/;
 
 	it('is kept with a draft, then posted', async () => {
 		const at = session();
@@ -233,7 +233,7 @@ describe("a briefing's time and place", () => {
 		expect(larry.edited.at(-1)?.content).toMatch(LINE);
 
 		await sendWith(input(null));
-		expect(larry.edited.at(-1)?.content).not.toContain('Controller briefing');
+		expect(larry.edited.at(-1)?.content).not.toContain('Verbal Brief');
 		expect(sessionOf(await saved())).toBeNull();
 	});
 

@@ -161,11 +161,7 @@
 
 		<!-- Shown in the post under the event's start -->
 		<div>
-			<Checkbox
-				name="hasSession"
-				label="Controllers are briefed before the event"
-				bind:checked={hasSession}
-			/>
+			<Checkbox name="hasSession" label="Verbal Brief" bind:checked={hasSession} />
 			{#if hasSession}
 				<div class="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2">
 					<Field label="Briefing date and time" error={timeError} required>
