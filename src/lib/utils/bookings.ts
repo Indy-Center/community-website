@@ -3,6 +3,7 @@ import { addDays, addMonths, format, startOfDay, startOfMonth, startOfWeek } fro
 import {
 	CREDENTIAL_LADDER,
 	EXTRA_PRIMARY_POSITIONS,
+	MAX_BOOKING_HOURS,
 	MENTOR_ROLES,
 	SIMPLE_ATCT_FACILITIES,
 	UNBOOKABLE_POSITIONS
@@ -30,6 +31,28 @@ export const EVENT_BOOKING_PREFIX = 'ev_';
 
 export function eventIdOf(externalId: string | null | undefined) {
 	return /^ev_(.+)_[0-9a-f]{16}$/.exec(externalId ?? '')?.[1] ?? null;
+}
+
+/** The /bookings address that opens the booking form with these times filled in. */
+export const bookingHref = (start: Date, end: Date) =>
+	`/bookings?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString() })}`;
+
+/**
+ * The times a `bookingHref` address asks for, as the booking form holds them (UTC ISO strings), or
+ * null when it asks for none that can be booked. A time the booking system would refuse is left
+ * empty for the controller to choose: a start that has passed, or an end past the longest booking.
+ */
+export function prefilledTimes(params: URLSearchParams, now = new Date()) {
+	const start = new Date(params.get('start') ?? '');
+	const end = new Date(params.get('end') ?? '');
+	if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start || end <= now) return null;
+
+	const from = start > now ? start : now;
+	const tooLong = end.getTime() - from.getTime() > MAX_BOOKING_HOURS * 3600000;
+	return {
+		start: start > now ? start.toISOString() : '',
+		end: tooLong ? '' : end.toISOString()
+	};
 }
 
 // "1 position", "6 positions": an event block's size

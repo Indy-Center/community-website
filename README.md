@@ -256,6 +256,11 @@ position someone else holds, or a second one on the same event. Controllers can 
 position; both close 24 hours before the event. Only event managers can assign or remove anyone
 else, from the roster page. The rules are in `src/lib/utils/eventSignUp.ts`.
 
+On an event with no roster, the events team can tick **Let controllers book positions for this
+event** (`events.booking_link`). Until the event ends, its page then shows controllers, and visitors
+who haven't signed in, a **Book a Position** button that opens the `/bookings` form with the event's
+times filled in (`bookingHref` and `prefilledTimes` in `src/lib/utils/bookings.ts`).
+
 ## Event briefings
 
 Event managers get a **Send briefing** button on an event with a roster. Larry posts the briefing

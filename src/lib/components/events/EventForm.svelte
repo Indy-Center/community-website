@@ -11,7 +11,7 @@
 		LONG_EVENT_HOURS,
 		longEventHours
 	} from '$lib/config/events';
-	import { Alert } from '@indy-center/centerline-svelte';
+	import { Alert, Checkbox } from '@indy-center/centerline-svelte';
 	import DateTimeInput from '$lib/components/forms/DateTimeInput.svelte';
 
 	const { data }: { data: SuperValidated<Infer<EventSchema>> } = $props();
@@ -113,6 +113,15 @@
 						</select>
 					</div>
 				</div>
+
+				<!-- With no roster to sign up on, controllers can be sent to book positions themselves -->
+				{#if $form.rosterType === 'none'}
+					<Checkbox
+						name="bookingLink"
+						bind:checked={$form.bookingLink}
+						label="Let controllers book positions for this event"
+					/>
+				{/if}
 
 				<!-- Description -->
 				<div>

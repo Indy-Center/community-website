@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `booking_link` integer DEFAULT false NOT NULL;

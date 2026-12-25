@@ -31,7 +31,8 @@
 		inZone,
 		notEnded,
 		parseBookingTime,
-		positionCount
+		positionCount,
+		prefilledTimes
 	} from '$lib/utils/bookings';
 	import { positionText } from '$lib/positionText';
 	import type { AtcBooking, BookingType, CmsPosition } from '$lib/types/bookings';
@@ -65,6 +66,14 @@
 		showAllPositions = false;
 		createModal?.open();
 	}
+	// An event's booking link asks for its hours: open the form with them filled in
+	onMount(() => {
+		const times = prefilledTimes(page.url.searchParams);
+		if (!times || !canBook) return;
+		$createForm.start = times.start as never;
+		$createForm.end = times.end as never;
+		openCreate();
+	});
 	let updateModal: Modal | undefined = $state();
 	let editing: AtcBooking | undefined = $state();
 	let deleteError: string | undefined = $state();
@@ -262,7 +271,7 @@
 		>
 			<div class="text-gray-400">You must connect your VATSIM account to see bookings.</div>
 			<a
-				href={`/login/connect?returnUrl=${encodeURIComponent(page.url.pathname)}`}
+				href={`/login/connect?returnUrl=${encodeURIComponent(page.url.pathname + page.url.search)}`}
 				class="flex w-fit cursor-pointer items-center justify-center space-x-2 rounded-lg border border-sky-500/30 bg-sky-600/40 px-4 py-3 text-sm font-medium text-white transition-colors duration-200 hover:border-sky-400/50 hover:bg-sky-500/50"
 			>
 				<IconAccount class="h-5 w-5" />

@@ -21,6 +21,8 @@ export const eventsTable = sqliteTable('events', {
 	endTime: integer('end_time', { mode: 'timestamp' }).notNull(),
 	isPublished: integer('is_published', { mode: 'boolean' }).notNull().default(false),
 	isRosterPublished: integer('is_roster_published', { mode: 'boolean' }).notNull().default(false),
+	// On an event with no roster: whether its page links controllers to /bookings, at its hours
+	bookingLink: integer('booking_link', { mode: 'boolean' }).notNull().default(false),
 	createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
 	updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`(unixepoch())`)
 });
