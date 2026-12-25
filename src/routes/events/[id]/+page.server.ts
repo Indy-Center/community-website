@@ -11,6 +11,7 @@ import { fetchArtccInformation } from '$lib/server/vatsim/vnasDataClient.js';
 import { isBefore, subHours } from 'date-fns';
 import { isSignUpClosed } from '$lib/utils/events';
 import { canWorkEvents, certifiedPositionIds } from '$lib/utils/eventSignUp';
+import { fetchBookingsDuring } from '$lib/server/bookings';
 import { readHeldCredentials } from '$lib/server/roster';
 import { logger } from '$lib/server/logger';
 import { superValidate } from 'sveltekit-superforms';
@@ -121,8 +122,17 @@ export const load = async ({ locals, params, url }) => {
 	const canRequest = canWorkEvents(locals.user?.membership, held);
 	const certified = new Set(canRequest ? certifiedPositionIds(catalogue, held!) : []);
 
+	// Where controllers book positions themselves, what's already booked then, so they can coordinate
+	const takesBookings =
+		event.bookingLink && event.rosterType === 'none' && event.endTime > new Date();
+	const bookedPositions = takesBookings
+		? await fetchBookingsDuring(locals.bookings, locals.db, event, !!locals.user)
+		: null;
+
 	return {
 		event,
+		takesBookings,
+		bookedPositions,
 		canRequest,
 		certifiedPositions: event.positions
 			.map(({ position }) => position)
