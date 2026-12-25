@@ -2,6 +2,9 @@
 	import { superForm } from 'sveltekit-superforms';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
+	import { Combobox, getPositions } from '@indy-center/centerline-svelte';
+	import { feedbackPositions, searchFeedbackPositions } from '$lib/feedbackPositions';
+	import type { CmsPosition } from '$lib/types/bookings';
 	import ControllerSearch from './ControllerSearch.svelte';
 
 	import type { SuperValidated, Infer } from 'sveltekit-superforms';
@@ -18,6 +21,13 @@
 	} = $props();
 
 	const { form, errors, enhance, constraints, message } = superForm(data);
+
+	const catalogue = getPositions<CmsPosition>();
+	const positions = $derived(feedbackPositions(catalogue()));
+	const searchPositions = $derived.by(() => {
+		const all = positions;
+		return (query: string) => searchFeedbackPositions(all, query);
+	});
 
 	// Keep the URL in sync as /feedback/<cid> so the link for the selected controller can be copied
 	$effect(() => {
@@ -70,15 +80,33 @@
 						>Position {#if $errors.position}<span class="text-red-400">- {$errors.position}</span
 							>{/if}</label
 					>
-					<input
-						type="text"
-						name="position"
-						bind:value={$form.position}
-						class="w-full rounded-lg border border-slate-600 bg-slate-700 px-4 py-2 text-white placeholder-gray-400 transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500 focus:outline-none"
-						placeholder="e.g., CMH_LCE or Indy Center"
-						aria-invalid={$errors.position ? 'true' : undefined}
-						{...$constraints.position}
-					/>
+					{#if positions.length > 0}
+						<Combobox
+							id="position"
+							name="position"
+							options={searchPositions}
+							getText={(position) => position.radioName}
+							bind:value={
+								() => positions.find((p) => p.radioName === $form.position) ?? null,
+								(picked) => ($form.position = picked?.radioName ?? '')
+							}
+							placeholder="Search, e.g. Indy Center"
+							aria-invalid={$errors.position ? 'true' : undefined}
+							required
+						/>
+					{:else}
+						<!-- The CMS can't be read, so there is no list: feedback still goes through -->
+						<input
+							id="position"
+							type="text"
+							name="position"
+							bind:value={$form.position}
+							class="w-full rounded-lg border border-slate-600 bg-slate-700 px-4 py-2 text-white placeholder-gray-400 transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500 focus:outline-none"
+							placeholder="e.g., Indy Center"
+							aria-invalid={$errors.position ? 'true' : undefined}
+							{...$constraints.position}
+						/>
+					{/if}
 				</div>
 				<div>
 					<label for="callsign" class="mb-2 block text-sm font-medium text-gray-300"
