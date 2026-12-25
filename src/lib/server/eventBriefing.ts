@@ -23,6 +23,7 @@ import {
 	type BriefingSession,
 	type RosterEntry
 } from '$lib/utils/briefing';
+import { shiftOf, type ShiftTimes } from '$lib/utils/shifts';
 
 const CHANNEL = LarryChannel.CONTROLLER_ANNOUNCEMENTS;
 
@@ -35,7 +36,7 @@ export async function fetchBriefingInputs(db: Database, eventId: string) {
 		db.query.eventsTable.findFirst({ where: eq(eventsTable.id, eventId) }),
 		db.query.eventPositionsTable.findMany({
 			where: eq(eventPositionsTable.eventId, eventId),
-			columns: { position: true },
+			columns: { position: true, shiftId: true, shiftStart: true, shiftEnd: true },
 			with: { user: shownMemberQuery }
 		}),
 		db.query.eventBriefingsTable.findFirst({ where: eq(eventBriefingsTable.eventId, eventId) })
@@ -43,15 +44,20 @@ export async function fetchBriefingInputs(db: Database, eventId: string) {
 	return {
 		event,
 		briefing,
-		roster: positions.map(({ position, user }) => ({
+		roster: positions.map(({ position, user, ...slot }) => ({
 			positionId: position,
+			shift: shiftOf(slot),
 			holder: user ? { cid: user.cid, name: shownMember(user).name } : null
 		}))
 	};
 }
 
 /** The roster with each position's holder, as `fetchBriefingInputs` and the event page read it. */
-export type BriefingRoster = { positionId: string; holder: Holder | null }[];
+export type BriefingRoster = {
+	positionId: string;
+	holder: Holder | null;
+	shift?: ShiftTimes | null;
+}[];
 
 /** Whether a briefing has been posted, rather than only saved as a draft. */
 export const isPosted = (briefing: EventBriefing | undefined) => !!briefing?.sentAt;
@@ -68,8 +74,9 @@ export function briefingDraft(
 	origin: string,
 	discordIds?: Map<string, string>
 ) {
-	const entries: RosterEntry[] = roster.map(({ positionId, holder }) => ({
+	const entries: RosterEntry[] = roster.map(({ positionId, holder, shift }) => ({
 		positionId,
+		shift,
 		holder: holder && {
 			name: holder.name,
 			discordId: discordIds ? (discordIds.get(holder.cid) ?? null) : undefined
@@ -78,7 +85,8 @@ export function briefingDraft(
 	const briefingEvent: BriefingEvent = {
 		name: event.name,
 		startTime: event.startTime,
-		url: `${origin}/events/${event.id}`
+		url: `${origin}/events/${event.id}`,
+		rosterApart: roster.some(({ shift }) => shift)
 	};
 	const sections = rosterSections(entries, catalogue);
 	return { briefingEvent, sections, fixed: fixedLength(briefingEvent, sections) };
@@ -115,7 +123,8 @@ const briefButtons = (briefUrl: string | null): LinkButton[] =>
  * and deletes any left over. `ping` lets the controllers a new message mentions be pinged, for
  * the first send only; edits never ping. `now` makes the edits at once, for a manager waiting on
  * them; otherwise they're queued. New messages are always sent at once, since their IDs are
- * needed. Returns the IDs of the post's messages, in order.
+ * needed. Returns the IDs of the post's messages, in order. If a first send fails partway, what
+ * was sent is taken down, so sending again doesn't leave it twice.
  */
 async function postMessages(
 	larry: LarryBinding,
@@ -136,11 +145,18 @@ async function postMessages(
 			else await larry.enqueueEdit(edit);
 			ids.push(messageId);
 		} else {
-			const sent = await larry.send({
-				...message,
-				allowedMentions: opts.ping ? { users: mentionedUsers(content) } : { parse: [] }
-			});
-			ids.push(sent.messageId);
+			try {
+				const sent = await larry.send({
+					...message,
+					allowedMentions: opts.ping ? { users: mentionedUsers(content) } : { parse: [] }
+				});
+				ids.push(sent.messageId);
+			} catch (error) {
+				for (const messageId of ids.slice(opts.postedIds.length)) {
+					await larry.enqueueDelete({ channel: CHANNEL, messageId }).catch(() => {});
+				}
+				throw error;
+			}
 		}
 	}
 	for (const messageId of opts.postedIds.slice(messages.length)) {

@@ -4,7 +4,7 @@ import {
 	eventPositionsTable,
 	eventPositionRequestsTable
 } from '$lib/db/schema/events';
-import { and, eq, isNull, not, notExists } from 'drizzle-orm';
+import { and, asc, eq, isNull, not, notExists } from 'drizzle-orm';
 import { redirect, fail } from '@sveltejs/kit';
 import { canManage, canManageEvents, isEventSignupProhibited, Role } from '$lib/utils/permissions';
 import { fetchArtccInformation } from '$lib/server/vatsim/vnasDataClient.js';
@@ -28,6 +28,8 @@ import {
 	type BookingAlerts
 } from '$lib/server/eventBookings';
 import { clearPositionLog, logPositionChange } from '$lib/server/eventPositionLog';
+import { overlapping, slotEnd, slotStart, slotWhere } from '$lib/server/eventSlots';
+import { shiftOf, slotHours } from '$lib/utils/shifts';
 
 // Where a failed booking is reported: the tech team's bookings-alerts channel, through Larry
 const alertsFor = (platform: App.Platform | undefined, url: URL): BookingAlerts => ({
@@ -51,6 +53,7 @@ export const load = async ({ locals, params, url }) => {
 			where: eq(eventsTable.id, params.id),
 			with: {
 				positions: {
+					orderBy: (positions) => [asc(positions.shiftStart)],
 					with: { user: shownMemberQuery, monitor: shownMemberQuery }
 				},
 				positionRequests: {
@@ -112,8 +115,9 @@ export const load = async ({ locals, params, url }) => {
 				session: sessionOf(sentBriefing),
 				fixedLength: briefingDraft(
 					found,
-					event.positions.map(({ position, user }) => ({
+					event.positions.map(({ position, user, ...slot }) => ({
 						positionId: position,
+						shift: shiftOf(slot),
 						holder: user && { cid: user.cid, name: user.name }
 					})),
 					catalogue,
@@ -151,12 +155,10 @@ export const load = async ({ locals, params, url }) => {
 
 const NOT_CERTIFIED = 'Only rostered controllers with a certification can take event positions';
 
-const signUpForPositionSchema = z.object({
-	position: z.string().min(1)
-});
-
-const unassignFromPositionSchema = z.object({
-	position: z.string().min(1)
+// A position on the roster, on one of its shifts if it has them
+const slotSchema = z.object({
+	position: z.string().min(1),
+	shiftId: z.string().default('')
 });
 
 const requestPositionSchema = z.object({
@@ -315,7 +317,7 @@ export const actions = {
 			return redirect(302, '/auth/login');
 		}
 
-		const form = await superValidate(request, zod4(signUpForPositionSchema));
+		const form = await superValidate(request, zod4(slotSchema));
 
 		// Check if user is prohibited from signing up
 		if (isEventSignupProhibited(locals.roles)) {
@@ -331,13 +333,15 @@ export const actions = {
 			where: eq(eventsTable.id, params.id)
 		});
 
-		if (isSignUpClosed(event)) {
+		if (!event || isSignUpClosed(event)) {
 			return fail(400, { error: 'Event roster is not available for sign-up', form });
 		}
 
-		const [held, catalogue] = await Promise.all([
+		const thisSlot = slotWhere(params.id, form.data.position, form.data.shiftId);
+		const [held, catalogue, slot] = await Promise.all([
 			locals.user ? readHeldCredentials(locals.db, locals.user.cid) : null,
-			locals.positions()
+			locals.positions(),
+			locals.db.query.eventPositionsTable.findFirst({ where: thisSlot })
 		]);
 
 		if (!canWorkEvents(locals.user?.membership, held)) {
@@ -353,18 +357,24 @@ export const actions = {
 			return fail(403, { error: "You aren't certified for this position", form });
 		}
 
-		// The member's positions on this event: they may hold only one
+		if (!slot) {
+			return fail(409, { error: "That position isn't open any more", form });
+		}
+
+		// The member's positions on this event at the same time. They may work several shifts, but
+		// only one position at once.
 		const theirs = locals.db
 			.select({ position: eventPositionsTable.position })
 			.from(eventPositionsTable)
 			.where(
 				and(
 					eq(eventPositionsTable.eventId, params.id),
-					eq(eventPositionsTable.userId, locals.session.userId)
+					eq(eventPositionsTable.userId, locals.session.userId),
+					overlapping(slotStart(event), slotEnd(event), slotHours(slot, event))
 				)
 			);
 
-		// Take the position only if nobody holds it and they hold no other, checked in the update
+		// Take the position only if nobody holds it and they hold no other then, checked in the update
 		// itself so sign-ups at the same moment can't get around either
 		const taken = await locals.db
 			.update(eventPositionsTable)
@@ -372,20 +382,15 @@ export const actions = {
 				userId: locals.session.userId,
 				updatedAt: new Date()
 			})
-			.where(
-				and(
-					eq(eventPositionsTable.position, form.data.position),
-					eq(eventPositionsTable.eventId, params.id),
-					isNull(eventPositionsTable.userId),
-					notExists(theirs)
-				)
-			)
+			.where(and(thisSlot, isNull(eventPositionsTable.userId), notExists(theirs)))
 			.returning({ position: eventPositionsTable.position });
 		if (taken.length === 0) {
 			const holdsOne = (await theirs).length > 0;
 			return fail(409, {
 				error: holdsOne
-					? 'You already have a position for this event'
+					? shiftOf(slot)
+						? 'You already have a position at that time'
+						: 'You already have a position for this event'
 					: "That position isn't open any more",
 				form
 			});
@@ -394,20 +399,12 @@ export const actions = {
 		const change = { previousUserId: null, userId: locals.session.userId };
 		await logPositionChange(locals.db, params.id, form.data.position, {
 			...change,
-			byUserId: locals.session.userId
+			byUserId: locals.session.userId,
+			shift: shiftOf(slot)
 		});
 
 		// An open roster books people as they sign up
-		if (event) {
-			await syncAssignment(
-				locals.bookings,
-				locals.db,
-				event,
-				form.data.position,
-				change,
-				alertsFor(platform, url)
-			);
-		}
+		await syncAssignment(locals.bookings, locals.db, event, slot, change, alertsFor(platform, url));
 
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);
 
@@ -420,7 +417,7 @@ export const actions = {
 			return redirect(302, '/auth/login');
 		}
 
-		const form = await superValidate(request, zod4(unassignFromPositionSchema));
+		const form = await superValidate(request, zod4(slotSchema));
 
 		if (!form.valid) {
 			return fail(400, { form });
@@ -442,30 +439,24 @@ export const actions = {
 			})
 			.where(
 				and(
-					eq(eventPositionsTable.position, form.data.position),
-					eq(eventPositionsTable.eventId, params.id),
+					slotWhere(params.id, form.data.position, form.data.shiftId),
 					eq(eventPositionsTable.userId, locals.session.userId)
 				)
 			)
-			.returning({ position: eventPositionsTable.position });
-		if (released.length === 0) {
+			.returning();
+		const [slot] = released;
+		if (!slot) {
 			return fail(403, { error: "You don't hold this position", form });
 		}
 
 		const change = { previousUserId: locals.session.userId, userId: null };
 		await logPositionChange(locals.db, params.id, form.data.position, {
 			...change,
-			byUserId: locals.session.userId
+			byUserId: locals.session.userId,
+			shift: shiftOf(slot)
 		});
 
-		await syncAssignment(
-			locals.bookings,
-			locals.db,
-			event,
-			form.data.position,
-			change,
-			alertsFor(platform, url)
-		);
+		await syncAssignment(locals.bookings, locals.db, event, slot, change, alertsFor(platform, url));
 
 		await refreshBriefing(platform?.env.LARRY, locals.db, locals.positions, params.id, url.origin);
 

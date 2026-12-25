@@ -2,28 +2,46 @@
 	import { enhance } from '$app/forms';
 	import { Alert, Button, CopyButton } from '@indy-center/centerline-svelte';
 	import { BOOKING_ERROR_LABELS, BookingErrorKind } from '$lib/bookingErrors';
+	import { shiftLabel, shiftOf } from '$lib/utils/shifts';
 	import type { EventBookingProblem } from '$lib/db/schema/events';
 
 	type Props = {
 		problems: Pick<
 			EventBookingProblem,
-			'id' | 'positionId' | 'callsign' | 'cid' | 'action' | 'kind' | 'message' | 'createdAt'
+			| 'id'
+			| 'positionId'
+			| 'callsign'
+			| 'cid'
+			| 'shiftId'
+			| 'shiftStart'
+			| 'shiftEnd'
+			| 'action'
+			| 'kind'
+			| 'message'
+			| 'createdAt'
 		>[];
+		/** The event, to say which of its days a shift is on. */
+		event: { startTime: Date };
 		/** The form action that dismisses them, e.g. `/events/<id>?/dismissBookingProblems`. */
 		dismissAction: string;
 		/** The form action that resyncs the event's bookings, when the booking system is set up. */
 		resyncAction?: string;
 	};
 
-	let { problems, dismissAction, resyncAction }: Props = $props();
+	let { problems, event, dismissAction, resyncAction }: Props = $props();
 
 	const FAILED = { book: 'NOT booked', cancel: 'NOT cancelled', move: 'NOT moved' } as const;
 
 	const label = (problem: Props['problems'][number]) =>
 		BOOKING_ERROR_LABELS[problem.kind] ?? BOOKING_ERROR_LABELS[BookingErrorKind.UNKNOWN];
 
+	const nameOf = (problem: Props['problems'][number]) => {
+		const shift = shiftOf(problem);
+		return `${problem.callsign ?? problem.positionId}${shift ? ` ${shiftLabel(event, shift)}` : ''}`;
+	};
+
 	const line = (problem: Props['problems'][number]) =>
-		`${problem.callsign ?? problem.positionId} for CID ${problem.cid} ${FAILED[problem.action]}: ${label(problem)}: ${problem.message}`;
+		`${nameOf(problem)} for CID ${problem.cid} ${FAILED[problem.action]}: ${label(problem)}: ${problem.message}`;
 
 	// What to paste to the tech team: every error, with when it happened
 	const report = $derived(

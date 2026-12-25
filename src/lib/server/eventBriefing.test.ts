@@ -370,3 +370,40 @@ describe('clearBriefing', () => {
 		expect(await saved()).toBeUndefined();
 	});
 });
+
+describe('a briefing for a roster with shifts', () => {
+	beforeEach(async () => {
+		await db
+			.update(eventPositionsTable)
+			.set({ shiftId: 's1', shiftStart: new Date(0), shiftEnd: new Date(3600000) })
+			.where(eq(eventPositionsTable.position, 'crw-twr'));
+	});
+
+	it('posts the briefing, then the roster, pinging from the roster', async () => {
+		await send('Hello.');
+
+		expect(larry.sent).toHaveLength(2);
+		expect(larry.sent[0].content).not.toContain('Vacant');
+		expect(larry.sent[0].allowedMentions).toEqual({ users: [] });
+		expect(larry.sent[1].content).toContain('# <t:0:f> – <t:3600:t>');
+		expect(larry.sent[1].allowedMentions).toEqual({ users: ['100000000000000001'] });
+		expect((await saved())?.messageIds).toEqual(['message-1', 'message-2']);
+	});
+
+	it('takes down what it sent when the roster cannot be posted', async () => {
+		const sendOne = larry.send;
+		let calls = 0;
+		larry.send = async (message) => {
+			if (++calls === 2) throw new Error('Unavailable');
+			return sendOne(message);
+		};
+		const deleted: string[] = [];
+		larry.enqueueDelete = async ({ messageId }) => {
+			deleted.push(messageId);
+		};
+
+		expect(await send('Hello.')).toMatchObject({ ok: false, status: 502 });
+		expect(deleted).toEqual(['message-1']);
+		expect(await saved()).toBeUndefined();
+	});
+});

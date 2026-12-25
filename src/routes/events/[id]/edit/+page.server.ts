@@ -1,7 +1,9 @@
 import { syncEvent } from '$lib/server/eventBookings';
 import { refreshBriefing } from '$lib/server/eventBriefing';
 import { findMonitorClash, readMentors } from '$lib/server/eventTraining';
-import { eventsTable } from '$lib/db/schema/events';
+import { moveShifts } from '$lib/server/eventShifts';
+import { eventPositionsTable, eventsTable } from '$lib/db/schema/events';
+import { shiftLabel, shiftMove, shiftOf } from '$lib/utils/shifts';
 import { eventSchema } from '$lib/forms/events';
 import { fetchEvents } from '$lib/server/vatsim/vatsimDataClient';
 import { canManageEvents } from '$lib/utils/permissions.js';
@@ -62,13 +64,34 @@ export const actions = {
 			return fail(400, { form, vatsimEvents });
 		}
 
-		const before = await locals.db.query.eventsTable.findFirst({
-			where: eq(eventsTable.id, params.id)
-		});
+		const [before, slots] = await Promise.all([
+			locals.db.query.eventsTable.findFirst({ where: eq(eventsTable.id, params.id) }),
+			locals.db.query.eventPositionsTable.findMany({
+				where: eq(eventPositionsTable.eventId, params.id)
+			})
+		]);
+		if (!before) return redirect(302, '/events');
+
+		// Shifts move with an event moved whole. When its length changes they stay put, so they must
+		// still fit inside it.
+		const move = shiftMove(before, form.data);
+		const outside =
+			move === 0 &&
+			slots
+				.flatMap((slot) => shiftOf(slot) ?? [])
+				.find(({ start, end }) => start < form.data.startTime || end > form.data.endTime);
+		if (outside) {
+			setError(
+				form,
+				outside.start < form.data.startTime ? 'startTime' : 'endTime',
+				`The shift ${shiftLabel(before, outside)} would be outside these hours. Change the shifts on Edit Positions first.`
+			);
+			return fail(400, { form, vatsimEvents: await fetchEvents() });
+		}
 
 		// A monitor has one student at a time, so new hours can't put theirs at two events at once
 		const clash =
-			form.data.rosterType !== 'none' && (await findMonitorClash(locals.db, params.id, form.data));
+			form.data.rosterType !== 'none' && (await findMonitorClash(locals.db, before, form.data));
 		if (clash) {
 			const monitor = (await readMentors(locals.db)).find(({ id }) => id === clash.monitorUserId);
 			setError(
@@ -97,8 +120,10 @@ export const actions = {
 			.where(eq(eventsTable.id, params.id))
 			.returning();
 
+		await moveShifts(locals.db, params.id, move);
+
 		// New hours, or a roster type change, move the controllers' bookings with them
-		if (before && savedEvent) {
+		if (savedEvent) {
 			await syncEvent(locals.bookings, locals.db, before, savedEvent, {
 				larry: platform?.env.LARRY,
 				origin: url.origin

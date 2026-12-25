@@ -13,6 +13,27 @@
 	let { event }: { event: Event } = $props();
 </script>
 
+<!-- One end of the event: its date and time in UTC, then in the reader's zone -->
+{#snippet moment(label: string, time: Date)}
+	<div class="flex gap-4">
+		<dt class="w-12 flex-shrink-0 text-sm font-medium text-slate-400">{label}</dt>
+		<dd class="space-y-2">
+			<div class="flex items-center gap-3 text-sm">
+				<IconGlobe class="h-4 w-4 flex-shrink-0 text-sky-400" />
+				<span class="w-24 font-medium text-sky-300">{format(utc(time), 'MMM d, yyyy')}</span>
+				<span class="text-white tabular-nums">{format(utc(time), 'HH:mm')}</span>
+				<span class="text-xs font-medium text-sky-400/70 uppercase">UTC</span>
+			</div>
+			<div class="flex items-center gap-3 text-sm">
+				<IconClock class="h-4 w-4 flex-shrink-0 text-gray-400" />
+				<span class="w-24 font-medium text-gray-300">{format(time, 'MMM d, yyyy')}</span>
+				<span class="text-white tabular-nums">{format(time, 'HH:mm')}</span>
+				<span class="text-xs font-medium text-gray-400/70 uppercase">{format(time, 'zzz')}</span>
+			</div>
+		</dd>
+	</div>
+{/snippet}
+
 <Panel title="Event Information" icon={IconInformation} mode="dark">
 	<div class="p-6">
 		<div class="space-y-4">
@@ -26,37 +47,10 @@
 
 			<!-- Event Times -->
 			{#if event.startTime && event.endTime}
-				<div class="space-y-3">
-					<!-- UTC -->
-					<div class="flex items-center">
-						<div class="flex w-36 items-center gap-3">
-							<IconGlobe class="h-4 w-4 flex-shrink-0 text-sky-400" />
-							<div class="text-sm font-medium text-sky-300">
-								{format(utc(event.startTime), 'MMM d, yyyy')}
-							</div>
-						</div>
-						<div class="ml-6 text-sm text-white tabular-nums">
-							{format(utc(event.startTime), 'HH:mm')} - {format(utc(event.endTime), 'HH:mm')}
-							<span class="ml-2 text-xs font-medium text-sky-400/70 uppercase">UTC</span>
-						</div>
-					</div>
-
-					<!-- Local -->
-					<div class="flex items-center">
-						<div class="flex w-36 items-center gap-3">
-							<IconClock class="h-4 w-4 flex-shrink-0 text-gray-400" />
-							<div class="text-sm font-medium text-gray-300">
-								{format(event.startTime, 'MMM d, yyyy')}
-							</div>
-						</div>
-						<div class="ml-6 text-sm text-white tabular-nums">
-							{format(event.startTime, 'HH:mm')} - {format(event.endTime, 'HH:mm')}
-							<span class="ml-2 text-xs font-medium text-gray-400/70 uppercase">
-								{format(event.startTime, 'zzz')}
-							</span>
-						</div>
-					</div>
-				</div>
+				<dl class="space-y-4">
+					{@render moment('Starts', event.startTime)}
+					{@render moment('Ends', event.endTime)}
+				</dl>
 			{/if}
 		</div>
 	</div>

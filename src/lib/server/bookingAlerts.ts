@@ -1,12 +1,15 @@
 import { BOOKING_ERROR_LABELS, type BookingErrorKind } from '$lib/bookingErrors';
 import type { Event, EventBookingProblem } from '$lib/db/schema/events';
 import { LarryChannel, type LarryMessage } from '$lib/server/larry';
+import { shiftLabel, type ShiftTimes } from '$lib/utils/shifts';
 
 /** One position the booking system didn't take, as the sync collected it. */
 export type FailedBooking = {
 	positionId: string;
 	callsign: string | null;
 	cid: string;
+	/** The shift it was for, when the position is split into shifts. */
+	shift?: ShiftTimes | null;
 	action: EventBookingProblem['action'];
 	kind: BookingErrorKind;
 	message: string;
@@ -39,9 +42,11 @@ export function bookingFailedAlert(
 ): LarryMessage {
 	const shown = failures.slice(0, MAX_FIELDS);
 	const more = failures.length - shown.length;
+	const nameOf = ({ callsign, positionId, shift }: FailedBooking) =>
+		[callsign ?? positionId, shift && shiftLabel(event, shift)].filter(Boolean).join(' · ');
 	const title =
 		failures.length === 1
-			? `❌ Event booking failed: ${shown[0].callsign ?? shown[0].positionId}`
+			? `❌ Event booking failed: ${nameOf(shown[0])}`
 			: `❌ ${failures.length} event bookings failed`;
 
 	return {
@@ -61,7 +66,7 @@ export function bookingFailedAlert(
 				),
 				color: 0xed4245,
 				fields: shown.map((failure) => ({
-					name: clip(`${failure.callsign ?? failure.positionId} · ${OUTCOME[failure.action]}`, 256),
+					name: clip(`${nameOf(failure)} · ${OUTCOME[failure.action]}`, 256),
 					value: clip(
 						[
 							`**Controller:** ${names[failure.cid] ? `${names[failure.cid]} (${failure.cid})` : failure.cid}`,

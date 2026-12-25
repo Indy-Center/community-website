@@ -6,6 +6,7 @@ import type { Database } from '$lib/server/db';
 import { logger } from '$lib/server/logger';
 import type { AtcBooking, BookingsClient } from '$lib/types/bookings';
 import { bookingsDuring, eventIdOf } from '$lib/utils/bookings';
+import { inGroups } from '$lib/utils/inGroups';
 
 // Who made these bookings, by CID. The same rule as the roster: a preferred name they chose, else
 // first and last name, with a privacy-flagged member's last name replaced by their CID. Anyone off
@@ -14,16 +15,22 @@ export async function fetchBookingNames(db: Database, bookings: AtcBooking[]) {
 	const cids = [...new Set(bookings.map((booking) => String(booking.cid)))];
 	if (cids.length === 0) return {} as Record<string, string>;
 
-	const members = await db.query.vatsimControllersTable.findMany({
-		where: inArray(vatsimControllersTable.cid, cids),
-		columns: { cid: true, firstName: true, lastName: true, namePrivacy: true },
-		with: { user: { columns: { preferredName: true } } }
-	});
+	const groups = await Promise.all(
+		inGroups(cids, 90).map((some) =>
+			db.query.vatsimControllersTable.findMany({
+				where: inArray(vatsimControllersTable.cid, some),
+				columns: { cid: true, firstName: true, lastName: true, namePrivacy: true },
+				with: { user: { columns: { preferredName: true } } }
+			})
+		)
+	);
 	return Object.fromEntries(
-		members.map((member) => [
-			member.cid,
-			memberName({ ...member, preferredName: member.user?.preferredName })
-		])
+		groups
+			.flat()
+			.map((member) => [
+				member.cid,
+				memberName({ ...member, preferredName: member.user?.preferredName })
+			])
 	);
 }
 

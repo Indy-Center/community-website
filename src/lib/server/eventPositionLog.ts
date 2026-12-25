@@ -2,10 +2,11 @@ import { eq } from 'drizzle-orm';
 import { eventPositionLogTable } from '$lib/db/schema/events';
 import type { Database } from '$lib/server/db';
 import { logger } from '$lib/server/logger';
+import type { ShiftTimes } from '$lib/utils/shifts';
 
 /**
  * Records a change of hands on one roster position: `previousUserId` left it and `userId` took it
- * (either may be null), changed by `byUserId`. Nothing is written when nobody changed. Never
+ * (either may be null), changed by `byUserId`, on one `shift` when it has them. Nothing is written when nobody changed. Never
  * throws: a log write must not fail the roster change it records.
  */
 export async function logPositionChange(
@@ -15,8 +16,14 @@ export async function logPositionChange(
 	{
 		previousUserId,
 		userId,
-		byUserId
-	}: { previousUserId?: string | null; userId?: string | null; byUserId: string | null }
+		byUserId,
+		shift
+	}: {
+		previousUserId?: string | null;
+		userId?: string | null;
+		byUserId: string | null;
+		shift?: ShiftTimes | null;
+	}
 ) {
 	if ((previousUserId ?? null) === (userId ?? null)) return;
 
@@ -27,6 +34,8 @@ export async function logPositionChange(
 		eventId,
 		positionId,
 		userId: user,
+		shiftStart: shift?.start ?? null,
+		shiftEnd: shift?.end ?? null,
 		action,
 		byUserId,
 		createdAt: new Date(action === 'deselected' ? now - 1 : now)
