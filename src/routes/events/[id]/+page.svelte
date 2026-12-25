@@ -21,6 +21,8 @@
 	import { supportsRosters } from '$lib/config/events';
 	import type { VnasFacilityPosition } from '$lib/types/vnas.js';
 	import { Button } from '@indy-center/centerline-svelte';
+	import { bookingHref } from '$lib/utils/bookings';
+	import IconHeadset from '~icons/mdi/headset';
 	import IconBullhorn from '~icons/mdi/bullhorn-outline';
 	import BriefingModal from '$lib/components/events/BriefingModal.svelte';
 	import BookingProblems from '$lib/components/events/BookingProblems.svelte';
@@ -29,6 +31,14 @@
 
 	const { data } = $props();
 	const { event, artccInformation, user, userId } = data;
+
+	// With no roster, controllers may be sent to book positions for the event's hours. Signed-out
+	// visitors get the link too, since they may be controllers: /bookings has them sign in.
+	const showBookingLink =
+		event.bookingLink &&
+		event.rosterType === 'none' &&
+		event.endTime > new Date() &&
+		(!user || user.membership === 'controller');
 
 	let positionRequestModal: Modal | null = $state(null);
 	let briefingOpen = $state(false);
@@ -203,6 +213,12 @@
 			</div>
 
 			<div class="flex flex-shrink-0 flex-wrap gap-3">
+				{#if showBookingLink}
+					<Button href={bookingHref(event.startTime, event.endTime)}>
+						<IconHeadset class="h-4 w-4" aria-hidden="true" />
+						Book a Position
+					</Button>
+				{/if}
 				<AddToCalendarDropdown {event} />
 
 				<!-- Action Buttons (if user has permissions) -->

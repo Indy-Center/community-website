@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AtcBooking } from '$lib/types/bookings';
 import {
 	bookingDay,
+	bookingHref,
 	bookingsOnDay,
 	comparePositions,
 	eventIdOf,
@@ -15,6 +16,7 @@ import {
 	getUpcomingBookings,
 	groupEventBookings,
 	positionCount,
+	prefilledTimes,
 	groupPositions,
 	notEnded,
 	isListed,
@@ -26,6 +28,44 @@ import {
 
 const requires = (...entries: string[][]) => ({
 	requiredCredentials: entries.map((anyOf) => ({ anyOf }))
+});
+
+describe('prefilledTimes', () => {
+	const now = new Date('2026-12-01T12:00:00Z');
+	const from = (start: string, end: string) =>
+		prefilledTimes(
+			new URL(bookingHref(new Date(start), new Date(end)), 'https://example.test').searchParams,
+			now
+		);
+
+	it('reads back the times bookingHref asks for', () => {
+		expect(from('2026-12-05T23:00:00Z', '2026-12-06T03:00:00Z')).toEqual({
+			start: '2026-12-05T23:00:00.000Z',
+			end: '2026-12-06T03:00:00.000Z'
+		});
+	});
+
+	it('leaves the start to choose once it has passed', () => {
+		expect(from('2026-12-01T11:00:00Z', '2026-12-01T15:00:00Z')).toEqual({
+			start: '',
+			end: '2026-12-01T15:00:00.000Z'
+		});
+	});
+
+	it('leaves the end to choose when the event is longer than a booking may be', () => {
+		expect(from('2026-12-05T00:00:00Z', '2026-12-05T13:00:00Z')?.end).not.toBe('');
+		expect(from('2026-12-05T00:00:00Z', '2026-12-05T14:00:00Z')).toEqual({
+			start: '2026-12-05T00:00:00.000Z',
+			end: ''
+		});
+	});
+
+	it('asks for nothing without two times in order that are not over', () => {
+		expect(prefilledTimes(new URLSearchParams(), now)).toBeNull();
+		expect(prefilledTimes(new URLSearchParams({ start: 'x', end: 'y' }), now)).toBeNull();
+		expect(from('2026-12-05T03:00:00Z', '2026-12-05T01:00:00Z')).toBeNull();
+		expect(from('2026-11-30T01:00:00Z', '2026-11-30T03:00:00Z')).toBeNull();
+	});
 });
 
 describe('meetsRequirements', () => {

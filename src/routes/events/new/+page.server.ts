@@ -65,6 +65,7 @@ export const actions = {
 				bannerUrl: form.data.bannerUrl,
 				type: form.data.type,
 				rosterType: form.data.rosterType,
+				bookingLink: form.data.rosterType === 'none' && form.data.bookingLink,
 				startTime: form.data.startTime,
 				endTime: form.data.endTime,
 				isPublished: false

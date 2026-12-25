@@ -35,6 +35,7 @@ export const load = async ({ locals, params }) => {
 			bannerUrl: event.bannerUrl,
 			type: event.type as 'community' | 'support',
 			rosterType: event.rosterType as 'open' | 'assigned' | 'none',
+			bookingLink: event.bookingLink,
 			// The schema reads times as the UTC ISO strings the form posts
 			startTime: event.startTime.toISOString(),
 			endTime: event.endTime.toISOString()
@@ -75,6 +76,7 @@ export const actions = {
 				bannerUrl: form.data.bannerUrl,
 				type: form.data.type,
 				rosterType: form.data.rosterType,
+				bookingLink: form.data.rosterType === 'none' && form.data.bookingLink,
 				startTime: form.data.startTime,
 				endTime: form.data.endTime
 			})
