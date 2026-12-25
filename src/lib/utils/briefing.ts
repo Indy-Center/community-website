@@ -28,7 +28,16 @@ export type RosterHolder = { name: string; discordId?: string | null };
 export type RosterEntry = { positionId: string; holder: RosterHolder | null };
 
 /** What the post says about the event itself. */
-export type BriefingEvent = { name: string; startTime: Date; url: string };
+export type BriefingEvent = {
+	name: string;
+	startTime: Date;
+	url: string;
+	/** When and where controllers are briefed, if the events team set it. */
+	session?: BriefingSession | null;
+};
+
+/** The controller briefing itself, held before the event: when, and where. */
+export type BriefingSession = { time: Date; place: string };
 
 /**
  * Text a member typed, made safe to post: mass and user/role mentions are broken with a
@@ -102,13 +111,21 @@ export function rosterSections(entries: RosterEntry[], catalogue: CmsPosition[])
 		});
 }
 
+// Discord shows each reader this in their own time, with how long until then
+function discordTime(time: Date) {
+	const unix = Math.floor(time.getTime() / 1000);
+	return `<t:${unix}:f> (<t:${unix}:R>)`;
+}
+
+const sessionLine = ({ time, place }: BriefingSession) =>
+	`Controller briefing at ${discordTime(time)}: ${escapeMentions(place).trim()}`;
+
 function header(event: BriefingEvent) {
-	const unix = Math.floor(event.startTime.getTime() / 1000);
 	// Brackets would end the link's text early
 	const name = escapeMentions(event.name).replace(/[[\]]/g, '\\$&');
-	return [`# [${name}](<${event.url}>)`, `Event starts at <t:${unix}:f> (<t:${unix}:R>)`].join(
-		'\n'
-	);
+	const lines = [`# [${name}](<${event.url}>)`, `Event starts at ${discordTime(event.startTime)}`];
+	if (event.session) lines.push(sessionLine(event.session));
+	return lines.join('\n');
 }
 
 const join = (parts: string[]) => parts.filter(Boolean).join('\n\n');
@@ -117,10 +134,15 @@ const join = (parts: string[]) => parts.filter(Boolean).join('\n\n');
 export const fixedLength = (event: BriefingEvent, sections: string[]) =>
 	join([header(event), sections.join('\n')]).length;
 
-/** How long the post is with this briefing. The browser's counter and the server both use it. */
-export function briefingLength(fixed: number, text: string) {
+/**
+ * How long the post is with this briefing, and the time and place it gives if any. `fixed` is
+ * without either. The browser's counter and the server both use it.
+ */
+export function briefingLength(fixed: number, text: string, session?: BriefingSession | null) {
 	const cleaned = cleanBriefing(text);
-	return cleaned ? fixed + cleaned.length + 2 : fixed;
+	return (
+		fixed + (cleaned ? cleaned.length + 2 : 0) + (session ? sessionLine(session).length + 1 : 0)
+	);
 }
 
 // Lines packed into messages that each fit Discord's limit

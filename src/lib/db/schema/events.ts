@@ -55,6 +55,9 @@ export const eventBriefingsTable = sqliteTable('event_briefings', {
 	eventId: text('event_id').primaryKey(),
 	text: text('text').notNull(),
 	briefUrl: text('brief_url'),
+	// When and where controllers are briefed before the event: both set, or both null for none
+	briefingTime: integer('briefing_time', { mode: 'timestamp' }),
+	briefingPlace: text('briefing_place'),
 	// Larry's messages, in order: the briefing first, then any the roster overflowed into. Empty
 	// for a draft.
 	messageIds: text('message_ids', { mode: 'json' }).notNull().$type<string[]>(),

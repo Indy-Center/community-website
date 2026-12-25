@@ -7,7 +7,14 @@ import { seedEvent, seedMember, testDb } from '$lib/testing/db';
 import { fakeLarry, type FakeLarry } from '$lib/testing/larry';
 import type { LarryBinding } from '$lib/server/larry';
 import { DISCORD_LIMIT } from '$lib/utils/briefing';
-import { clearBriefing, refreshBriefing, saveBriefingDraft, sendBriefing } from './eventBriefing';
+import {
+	briefingDraft,
+	clearBriefing,
+	refreshBriefing,
+	saveBriefingDraft,
+	sendBriefing,
+	sessionOf
+} from './eventBriefing';
 
 // Every member, position and Discord ID here is made up; the repository is public.
 const EVENT_ID = 'event-1';
@@ -193,6 +200,67 @@ describe('sendBriefing', () => {
 		);
 
 		expect(result).toMatchObject({ ok: false, status: 503 });
+	});
+});
+
+describe("a briefing's time and place", () => {
+	const session = (hoursAhead = 47, place = 'TeamSpeak, Event Briefing') => ({
+		time: new Date(Math.floor(Date.now() / 1000) * 1000 + hoursAhead * 3600000),
+		place
+	});
+	const input = (at: ReturnType<typeof session> | null, text = 'Expect heavy arrivals.') => ({
+		text,
+		briefUrl: null,
+		session: at
+	});
+	const sendWith = (value: ReturnType<typeof input>) =>
+		sendBriefing(binding(), db, catalogue, EVENT_ID, value, ORIGIN);
+	const LINE = /\nController briefing at <t:\d+:f> \(<t:\d+:R>\): TeamSpeak, Event Briefing\n/;
+
+	it('is kept with a draft, then posted', async () => {
+		const at = session();
+		expect(await saveBriefingDraft(db, EVENT_ID, input(at))).toEqual({ ok: true });
+		expect(sessionOf(await saved())).toEqual(at);
+		expect(larry.sent).toEqual([]);
+
+		expect(await sendWith(input(at))).toMatchObject({ ok: true });
+		expect(larry.sent[0].content).toMatch(LINE);
+	});
+
+	it('stays in the post through a roster change, and goes when it is removed', async () => {
+		await sendWith(input(session()));
+		await refresh();
+		expect(larry.edited.at(-1)?.content).toMatch(LINE);
+
+		await sendWith(input(null));
+		expect(larry.edited.at(-1)?.content).not.toContain('Controller briefing');
+		expect(sessionOf(await saved())).toBeNull();
+	});
+
+	it('is refused after the event starts, as a draft or a post', async () => {
+		const late = input(session(49));
+
+		expect(await saveBriefingDraft(db, EVENT_ID, late)).toMatchObject({ ok: false, status: 400 });
+		expect(await sendWith(late)).toMatchObject({ ok: false, status: 400 });
+		expect(larry.sent).toEqual([]);
+		expect(await saved()).toBeUndefined();
+	});
+
+	it("counts toward Discord's limit", async () => {
+		const { fixed } = briefingDraft(
+			(await db.query.eventsTable.findFirst())!,
+			[
+				{ positionId: 'crw-twr', holder: { cid: '1000001', name: 'Jane Doe' } },
+				{ positionId: 'crw-gnd', holder: null }
+			],
+			catalogue,
+			ORIGIN,
+			new Map([['1000001', '100000000000000001']])
+		);
+		const full = 'x'.repeat(DISCORD_LIMIT - fixed - 2);
+
+		expect(await sendWith(input(session(), full))).toMatchObject({ ok: false, status: 400 });
+		expect(await sendWith(input(null, full))).toMatchObject({ ok: true });
 	});
 });
 

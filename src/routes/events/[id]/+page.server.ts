@@ -40,7 +40,8 @@ import {
 	isPosted,
 	refreshBriefing,
 	saveBriefingDraft,
-	sendBriefing
+	sendBriefing,
+	sessionOf
 } from '$lib/server/eventBriefing';
 
 export const load = async ({ locals, params, url }) => {
@@ -106,6 +107,7 @@ export const load = async ({ locals, params, url }) => {
 				draft: !!sentBriefing && !isPosted(sentBriefing),
 				text: sentBriefing?.text ?? '',
 				briefUrl: sentBriefing?.briefUrl ?? '',
+				session: sessionOf(sentBriefing),
 				fixedLength: briefingDraft(
 					found,
 					event.positions.map(({ position, user }) => ({
@@ -159,8 +161,12 @@ const requestPositionSchema = z.object({
 	comments: z.string().optional()
 });
 
-const briefingSchema = z.object({
+const briefingFields = z.object({
 	text: z.string().max(DISCORD_LIMIT).default(''),
+	// When and where controllers are briefed; the two count only while the box is ticked
+	hasSession: z.boolean().default(false),
+	sessionTime: z.string().default(''),
+	sessionPlace: z.string().trim().max(100, 'Use 100 characters or fewer.').default(''),
 	// Larry's link buttons take http(s) addresses of up to 512 characters
 	briefUrl: z
 		.string()
@@ -170,6 +176,23 @@ const briefingSchema = z.object({
 			message: 'Enter a full web address, starting with https://.'
 		})
 		.default('')
+});
+
+const briefingSchema = briefingFields.superRefine((briefing, ctx) => {
+	if (!briefing.hasSession) return;
+	if (isNaN(Date.parse(briefing.sessionTime))) {
+		ctx.addIssue({ code: 'custom', path: ['sessionTime'], message: 'Set the date and time.' });
+	}
+	if (!briefing.sessionPlace) {
+		ctx.addIssue({ code: 'custom', path: ['sessionPlace'], message: 'Say where it is.' });
+	}
+});
+
+// The briefing as it is kept and posted, from a valid form
+const briefingInput = (data: z.infer<typeof briefingFields>) => ({
+	text: data.text,
+	briefUrl: data.briefUrl || null,
+	session: data.hasSession ? { time: new Date(data.sessionTime), place: data.sessionPlace } : null
 });
 
 export const actions = {
@@ -183,10 +206,7 @@ export const actions = {
 			return fail(400, { form, briefing: { message: 'Check the briefing and try again.' } });
 		}
 
-		const result = await saveBriefingDraft(locals.db, params.id, {
-			text: form.data.text,
-			briefUrl: form.data.briefUrl || null
-		});
+		const result = await saveBriefingDraft(locals.db, params.id, briefingInput(form.data));
 		if (!result.ok) {
 			return fail(result.status, { form, briefing: { message: result.message } });
 		}
@@ -210,7 +230,7 @@ export const actions = {
 			locals.db,
 			await locals.positions(),
 			params.id,
-			{ text: form.data.text, briefUrl: form.data.briefUrl || null },
+			briefingInput(form.data),
 			url.origin
 		);
 		if (!result.ok) {

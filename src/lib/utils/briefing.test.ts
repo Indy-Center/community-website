@@ -165,6 +165,18 @@ describe('composeBriefing', () => {
 		]);
 	});
 
+	it('says when and where controllers are briefed, under the start, pinging nobody', () => {
+		const session = { time: new Date('2026-12-05T22:30:00Z'), place: 'TeamSpeak @everyone' };
+		const [post] = composeBriefing({ ...event, session }, 'Hello.', sections);
+
+		expect(post.split('\n').slice(1, 3)).toEqual([
+			'Event starts at <t:1796511600:f> (<t:1796511600:R>)',
+			`Controller briefing at <t:1796509800:f> (<t:1796509800:R>): ${escapeMentions('TeamSpeak @everyone')}`
+		]);
+		expect(post).not.toContain('@everyone');
+		expect(post).toHaveLength(briefingLength(fixedLength(event, sections), 'Hello.', session));
+	});
+
 	it('counts exactly what is posted', () => {
 		const fixed = fixedLength(event, sections);
 		const text = 'Line one\r\nLine two @here';
