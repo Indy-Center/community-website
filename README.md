@@ -101,11 +101,23 @@ handlers. Another Worker on the account binds to it:
 "services": [{ "binding": "COMMUNITY", "service": "community-website", "entrypoint": "CommunityRpc" }]
 ```
 
-It has one read-only method. `getBio(cid)` returns the bio a member wrote on their profile,
+Its methods only read. `getBio(cid)` returns the bio a member wrote on their profile,
 by VATSIM CID, trimmed; null for a CID with no site account, no bio, or a bio of only spaces.
 Nothing else about the member is served. It reads the database on each call, so an edited or
 cleared bio shows on the next. The training app reads it for a student's "Your teacher" panel;
 the bio itself stays the site's.
+
+The library's airport pages read two more, by the airport's FAA identifier (`IND`; `KIND` works too):
+
+- `getAirportEvents(airport)` returns the published events there that haven't ended, soonest first:
+  `id`, `name`, `start` and `end`. An event's page is `https://flyindycenter.com/events/<id>`. The
+  events team sets an event's airports on its form (`events.airports`); one with none is on no page.
+- `getAirportBookings(airport)` returns the bookings of the airport's own positions, ramp to
+  approach, that haven't ended, soonest first: `callsign`, `start` and `end`, and not who booked. Null
+  when the booking system isn't set up or can't be read, so a page can tell that from no bookings.
+  Center isn't included, nor another airport's approach.
+
+Times are `Date`s. The code is in `src/lib/server/airportReads.ts`.
 
 There is no types package: a caller keeps its own copy of the types, and whoever changes a
 method's shape here changes the caller's copy too. The caller types its binding as:
@@ -113,6 +125,12 @@ method's shape here changes the caller's copy too. The caller types its binding 
 ```ts
 interface CommunityRpc extends Rpc.WorkerEntrypointBranded {
 	getBio(cid: string): Promise<string | null>;
+	getAirportEvents(
+		airport: string
+	): Promise<{ id: string; name: string; start: Date; end: Date }[]>;
+	getAirportBookings(
+		airport: string
+	): Promise<{ callsign: string; start: Date; end: Date }[] | null>;
 }
 // In the caller's Env:
 COMMUNITY: Service<CommunityRpc>;

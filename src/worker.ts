@@ -1,4 +1,10 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import {
+	readAirportBookings,
+	readAirportEvents,
+	type AirportBooking,
+	type AirportEvent
+} from '$lib/server/airportReads';
 import { bookingsApiFromEnv } from '$lib/server/bookingsApi';
 import { cacheApiReadStore } from '$lib/server/keptReads';
 import { createPositionsReader } from '$lib/server/positions';
@@ -47,13 +53,24 @@ export default {
 } satisfies ExportedHandler<Cloudflare.Env>;
 
 /**
- * The read-only RPC other Workers bind to (`entrypoint: "CommunityRpc"`); the training app
- * reads a teacher's bio here. A thin delegate: each method hands the database to a tested
- * function. Callers keep their own copy of its types (README, RPC for other Workers): change a
- * method's shape only together with them.
+ * The read-only RPC other Workers bind to (`entrypoint: "CommunityRpc"`): the training app
+ * reads a teacher's bio here, the library an airport's events and bookings. A thin delegate: each
+ * method hands the database or the booking system to a tested function. Callers keep their own copy
+ * of its types (README, RPC for other Workers): change a method's shape only together with them.
  */
 export class CommunityRpc extends WorkerEntrypoint<Cloudflare.Env> {
 	getBio(cid: string): Promise<string | null> {
 		return readBio(drizzle(this.env.DB), cid);
+	}
+
+	getAirportEvents(airport: string): Promise<AirportEvent[]> {
+		return readAirportEvents(drizzle(this.env.DB), airport);
+	}
+
+	getAirportBookings(airport: string): Promise<AirportBooking[] | null> {
+		const env = this.env as unknown as Record<string, string | undefined>;
+		// Workers' CacheStorage has a default cache that the DOM's type doesn't know about
+		const store = cacheApiReadStore((caches as unknown as { default: Cache }).default);
+		return readAirportBookings(bookingsApiFromEnv(env, store), airport);
 	}
 }

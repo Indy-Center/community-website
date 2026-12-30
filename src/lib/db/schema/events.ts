@@ -16,6 +16,11 @@ export const eventsTable = sqliteTable('events', {
 		.notNull()
 		.default('none'),
 	bannerUrl: text('banner_url'),
+	// The airports it is at, by FAA identifier, for the library's airport pages
+	airports: text('airports', { mode: 'json' })
+		.notNull()
+		.default(sql`'[]'`)
+		.$type<string[]>(),
 	description: text('description').notNull(),
 	startTime: integer('start_time', { mode: 'timestamp' }).notNull(),
 	endTime: integer('end_time', { mode: 'timestamp' }).notNull(),

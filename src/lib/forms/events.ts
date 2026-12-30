@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isAirportCode, parseAirports } from '$lib/utils/airports';
 
 export const eventPositionSchema = z.object({
 	eventId: z.string().min(1),
@@ -14,6 +15,13 @@ export const eventSchema = z.object({
 	name: z.string().min(1, { message: 'Event name is required' }),
 	description: z.string().min(1, { message: 'Event description is required' }),
 	bannerUrl: z.url({ message: 'Event banner URL is invalid' }).optional().nullable(),
+	// As typed; the actions save it through parseAirports
+	airports: z
+		.string()
+		.refine((text) => parseAirports(text).every(isAirportCode), {
+			message: 'Enter airport codes separated by commas, such as IND, CVG'
+		})
+		.default(''),
 	type: z.enum(['support', 'staffing', 'home', 'community', 'group_flight', 'other']),
 	rosterType: z.enum(['none', 'open', 'assigned']),
 	// Links controllers to /bookings from an event with no roster; ignored on any other
