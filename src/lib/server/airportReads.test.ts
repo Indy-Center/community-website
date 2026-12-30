@@ -29,10 +29,18 @@ vi.mock('$lib/server/vatsim/vatsimDataClient', () => ({
 const NOW = new Date('2027-01-10T12:00:00Z');
 const at = (hours: number) => new Date(NOW.getTime() + hours * 3600000);
 
-const event = (id: string, airports: string[], from: number, to: number, isPublished = true) => ({
+const event = (
+	id: string,
+	airports: string[],
+	from: number,
+	to: number,
+	isPublished = true,
+	bannerUrl: string | null = null
+) => ({
 	id,
 	name: `Event ${id}`,
 	type: 'home',
+	bannerUrl,
 	description: 'A made-up event.',
 	airports,
 	startTime: at(from),
@@ -40,12 +48,17 @@ const event = (id: string, airports: string[], from: number, to: number, isPubli
 	isPublished
 });
 
-const booking = (callsign: string, start: string, end: string): AtcBooking => ({
+const booking = (
+	callsign: string,
+	start: string,
+	end: string,
+	type: AtcBooking['type'] = 'booking'
+): AtcBooking => ({
 	id: 1,
 	externalId: null,
 	callsign,
 	cid: 1000001,
-	type: 'booking',
+	type,
 	start,
 	end
 });
@@ -56,8 +69,8 @@ describe('readAirportEvents', () => {
 		await db
 			.insert(eventsTable)
 			.values([
-				event('later', ['CVG', 'IND'], 48, 50),
-				event('on-now', ['IND'], -1, 1),
+				event('later', ['CVG', 'IND'], 48, 50, true, 'https://img.example.test/later.png'),
+				event('on-now', ['IND'], -1, 1, true, ''),
 				event('ended', ['IND'], -5, 0),
 				event('draft', ['IND'], 5, 6, false),
 				event('elsewhere', ['CVG'], 5, 6),
@@ -65,8 +78,14 @@ describe('readAirportEvents', () => {
 			]);
 
 		expect(await readAirportEvents(db, 'IND', NOW)).toEqual([
-			{ id: 'on-now', name: 'Event on-now', start: at(-1), end: at(1) },
-			{ id: 'later', name: 'Event later', start: at(48), end: at(50) }
+			{ id: 'on-now', name: 'Event on-now', bannerUrl: null, start: at(-1), end: at(1) },
+			{
+				id: 'later',
+				name: 'Event later',
+				bannerUrl: 'https://img.example.test/later.png',
+				start: at(48),
+				end: at(50)
+			}
 		]);
 		expect(await readAirportEvents(db, 'kind', NOW)).toHaveLength(2);
 		expect(await readAirportEvents(db, 'SDF', NOW)).toEqual([]);
@@ -77,7 +96,7 @@ describe('readAirportBookings', () => {
 	it('gives the airport’s own positions, soonest first, without who booked', async () => {
 		const client = stubBookingsClient({
 			listed: [
-				booking('IND_F_APP', '2027-01-11 00:00:00', '2027-01-11 02:00:00'),
+				booking('IND_F_APP', '2027-01-11 00:00:00', '2027-01-11 02:00:00', 'event'),
 				booking('IND_TWR', '2027-01-10 11:00:00', '2027-01-10 13:00:00'),
 				booking('IND_GND', '2027-01-10 10:00:00', '2027-01-10 12:00:00'),
 				booking('IND_17_CTR', '2027-01-10 20:00:00', '2027-01-10 22:00:00'),
@@ -86,8 +105,8 @@ describe('readAirportBookings', () => {
 		});
 
 		expect(await readAirportBookings(client, 'KIND', NOW)).toEqual([
-			{ callsign: 'IND_TWR', start: at(-1), end: at(1) },
-			{ callsign: 'IND_F_APP', start: at(12), end: at(14) }
+			{ callsign: 'IND_TWR', type: 'booking', start: at(-1), end: at(1) },
+			{ callsign: 'IND_F_APP', type: 'event', start: at(12), end: at(14) }
 		]);
 		expect(await readAirportBookings(client, 'SDF', NOW)).toEqual([]);
 	});
