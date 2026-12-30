@@ -41,6 +41,7 @@ Server code, in `src/lib/server/`:
 - `positions.ts` — reads the CMS positions catalogue. `keptReads.ts` keeps reads from other systems (the booking list, the catalogue) and serves them stale while those systems fail.
 - `cms/` — the CMS client for the partners document. `partners.ts` reads that document as the visitor may see it (member perks in full if signed in, only a count for a guest), or null when the CMS is down and no copy is kept. Every page that shows partners reads through it.
 - `larry.ts` — Larry's service binding: linked accounts, role syncs and channel names. `discord.ts` holds the Discord messages (the feedback alerts and posts Larry queues, and the older webhook helper), `discordLink.ts` Link Discord's sign-in, `socials.ts` the Discord join button's state, and `staffing.ts` the staffing request message.
+- `eventBanners.ts` — stores the banners uploaded on the event form.
 - `feedback.ts` — feedback review helpers: the review log, reviewers, and how a pilot is named when feedback is published.
 - `vatsim/` — VATSIM's data (events, METARs), VATSIM Connect, VATUSA (rosters, visiting, facility staff) and vNAS (who is online, and the ARTCC's facilities and positions).
 
@@ -65,6 +66,7 @@ panel (greyed out until then), once they have.
 | `DB`                  | D1               | Website-local data (sessions, the roster copy, etc.)                                                                                                              |
 | `TRAINING`            | Service          | The training app's `TrainingRpc` entrypoint (`training-tools` Worker): the roster below                                                                           |
 | `LARRY`               | Service          | Larry's Worker (`indy-larry`): Discord messages sent as the bot, such as staffing requests; the role sync's links and syncs ([Linked accounts](#linked-accounts)) |
+| `EVENT_BANNERS`       | R2               | Uploaded event banners, in the `event-media` bucket ([Event banners](#event-banners))                                                                             |
 | `ASSETS`              | Assets           | Static files from the SvelteKit build                                                                                                                             |
 | `CF_VERSION_METADATA` | Version metadata | Build version tracking                                                                                                                                            |
 
@@ -262,6 +264,20 @@ who haven't signed in, a **Book a Position** button that opens the `/bookings` f
 times filled in (`bookingHref` and `prefilledTimes` in `src/lib/utils/bookings.ts`). The page also
 lists every booking that overlaps the event, however it was made, so controllers can coordinate;
 who booked shows only to signed-in members, as on `/bookings`.
+
+## Event banners
+
+The event form takes a banner as an uploaded file or as the URL of an image hosted elsewhere, which
+is what a VATSIM import fills in. A file wins over the URL. It must be a JPEG, PNG or WebP of 5 MB
+or less, told by its contents rather than its name. `src/lib/server/eventBanners.ts` stores it in
+the `EVENT_BANNERS` bucket as `<event ID>/<ULID>.<extension>`, and `events.banner_url` holds its
+full URL under `EVENT_BANNERS_URL` (`https://banners.flyindycenter.com`, the bucket's domain).
+
+Every upload gets a new name, so banners are cached for a year. Replacing one leaves the old file in
+the bucket, since other sites may show it.
+
+Under `npm run dev`, uploads go to a local copy of the bucket. The saved URL still points at the
+real domain, so a banner uploaded locally shows the placeholder.
 
 ## Event briefings
 
