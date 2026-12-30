@@ -5,7 +5,6 @@ import { moveShifts } from '$lib/server/eventShifts';
 import { eventPositionsTable, eventsTable } from '$lib/db/schema/events';
 import { shiftLabel, shiftMove, shiftOf } from '$lib/utils/shifts';
 import { eventSchema } from '$lib/forms/events';
-import { uploadBanner } from '$lib/server/eventBanners';
 import { fetchEvents } from '$lib/server/vatsim/vatsimDataClient';
 import { canManageEvents } from '$lib/utils/permissions.js';
 import { redirect } from '@sveltejs/kit';
@@ -58,8 +57,7 @@ export const actions = {
 		if (!canManageEvents(locals.roles)) {
 			return redirect(302, '/');
 		}
-		const formData = await request.formData();
-		const form = await superValidate(formData, zod4(eventSchema));
+		const form = await superValidate(request, zod4(eventSchema));
 
 		if (!form.valid) {
 			const vatsimEvents = await fetchEvents();
@@ -104,12 +102,6 @@ export const actions = {
 			return fail(400, { form, vatsimEvents: await fetchEvents() });
 		}
 
-		const banner = await uploadBanner(platform?.env, params.id, formData.get('banner'));
-		if (banner.error) {
-			setError(form, 'bannerUrl', banner.error);
-			return fail(400, { form, vatsimEvents: await fetchEvents() });
-		}
-
 		logger.info(`User ${locals.user?.id} updated event "${form.data.name}" (${params.id})`);
 		const [savedEvent] = await locals.db
 			.update(eventsTable)
@@ -118,7 +110,7 @@ export const actions = {
 			.set({
 				name: form.data.name,
 				description: form.data.description,
-				bannerUrl: banner.url ?? form.data.bannerUrl,
+				bannerUrl: form.data.bannerUrl,
 				type: form.data.type,
 				rosterType: form.data.rosterType,
 				bookingLink: form.data.rosterType === 'none' && form.data.bookingLink,
