@@ -2,6 +2,9 @@
 
 SvelteKit app deployed to `flyindycenter.com`. Handles the public-facing community site — controller roster, events, feedback, visit requests, and admin tooling. Sign-in goes through the identity server (`id.flyindycenter.com`) over OAuth, or VATSIM Connect when `AUTH_PROVIDER` isn't `identity`; the site keeps its own sessions in a D1 database.
 
+[![Build and Deploy](https://github.com/Indy-Center/community-website/actions/workflows/build-and-deploy.yml/badge.svg)](https://github.com/Indy-Center/community-website/actions/workflows/build-and-deploy.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 ## Project layout
 
 One SvelteKit app at the repository root, deployed as the `community-website` Worker. `src/worker.ts` is its entry point: it serves the site, and every 5 minutes its cron refreshes the roster (then syncs memberships and the booking system's roster, T2 and S-LC from it) and sends booking reminders. It also exports `CommunityRpc`, the entrypoint other Workers call ([RPC for other Workers](#rpc-for-other-workers)).
