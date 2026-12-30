@@ -110,12 +110,15 @@ the bio itself stays the site's.
 The library's airport pages read two more, by the airport's FAA identifier (`IND`; `KIND` works too):
 
 - `getAirportEvents(airport)` returns the published events there that haven't ended, soonest first:
-  `id`, `name`, `start` and `end`. An event's page is `https://flyindycenter.com/events/<id>`. The
-  events team sets an event's airports on its form (`events.airports`); one with none is on no page.
+  `id`, `name`, `bannerUrl` (null without a banner), `start` and `end`. An event's page is
+  `https://flyindycenter.com/events/<id>`. The events team sets an event's airports on its form
+  (`events.airports`); one with none is on no page.
 - `getAirportBookings(airport)` returns the bookings of the airport's own positions, ramp to
-  approach, that haven't ended, soonest first: `callsign`, `start` and `end`, and not who booked. Null
-  when the booking system isn't set up or can't be read, so a page can tell that from no bookings.
-  Center isn't included, nor another airport's approach.
+  approach, that haven't ended, soonest first: `callsign`, `type`, `start` and `end`, and not who
+  booked. Null when the booking system isn't set up or can't be read, so a page can tell that from
+  no bookings. Center isn't included, nor another airport's approach. An event's roster books each
+  of its positions with `type: 'event'`, so a page that lists the event too leaves those out; a
+  student training at an event is `training`.
 
 Times are `Date`s. The code is in `src/lib/server/airportReads.ts`.
 
@@ -127,10 +130,16 @@ interface CommunityRpc extends Rpc.WorkerEntrypointBranded {
 	getBio(cid: string): Promise<string | null>;
 	getAirportEvents(
 		airport: string
-	): Promise<{ id: string; name: string; start: Date; end: Date }[]>;
-	getAirportBookings(
-		airport: string
-	): Promise<{ callsign: string; start: Date; end: Date }[] | null>;
+	): Promise<{ id: string; name: string; bannerUrl: string | null; start: Date; end: Date }[]>;
+	getAirportBookings(airport: string): Promise<
+		| {
+				callsign: string;
+				type: 'booking' | 'event' | 'exam' | 'training';
+				start: Date;
+				end: Date;
+		  }[]
+		| null
+	>;
 }
 // In the caller's Env:
 COMMUNITY: Service<CommunityRpc>;
