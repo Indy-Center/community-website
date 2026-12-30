@@ -27,7 +27,9 @@
 		"CONNECT_BASE_URL": "https://auth.vatsim.net",
 		"CONNECT_CALLBACK_URL": "https://flyindycenter.com/login/connect/callback",
 		"CONNECT_CLIENT_ID": 1653,
-		"PUBLIC_CONSOLA_LEVEL": 4
+		"PUBLIC_CONSOLA_LEVEL": 4,
+		// Where the EVENT_BANNERS bucket is served
+		"EVENT_BANNERS_URL": "https://banners.flyindycenter.com"
 	},
 	"routes": [
 		{
@@ -50,6 +52,7 @@
 			"migrations_dir": "./drizzle/migrations"
 		}
 	],
+	"r2_buckets": [{ "binding": "EVENT_BANNERS", "bucket_name": "event-media" }],
 	"services": [
 		// The controller roster and credentials, from the training app (see the README)
 		{ "binding": "TRAINING", "service": "training-tools", "entrypoint": "TrainingRpc" },

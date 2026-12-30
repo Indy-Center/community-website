@@ -14,6 +14,9 @@ declare global {
 	namespace Cloudflare {
 		interface Env {
 			DB: D1Database;
+			/** Event banners uploaded on the event form, and the public URL they are served from. */
+			EVENT_BANNERS: R2Bucket;
+			EVENT_BANNERS_URL: string;
 			/** The training app's `TrainingRpc` entrypoint: the controller roster; see the README. */
 			TRAINING: TrainingBinding;
 			/** Larry's Worker, which posts Discord messages as the bot; see the README. */

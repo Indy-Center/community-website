@@ -84,6 +84,9 @@ export function isRosterTypeAllowed(eventType: EventType, rosterType: RosterType
 // Events longer than this get a warning, since a start or end time is more likely mistyped
 export const LONG_EVENT_HOURS = 18;
 
+// The largest banner the event form takes
+export const BANNER_MAX_MB = 5;
+
 /**
  * The event's length in whole hours, rounded down, when it runs longer than LONG_EVENT_HOURS.
  * Takes times as text too: the event form holds them that way after a save is refused.

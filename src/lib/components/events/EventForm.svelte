@@ -4,6 +4,7 @@
 	import type { SuperValidated, Infer } from 'sveltekit-superforms';
 	import type { EventSchema } from '$lib/forms/events';
 	import {
+		BANNER_MAX_MB,
 		EVENT_ROSTER_TYPES,
 		EVENT_TYPES,
 		getEventTypeConfig,
@@ -11,7 +12,7 @@
 		LONG_EVENT_HOURS,
 		longEventHours
 	} from '$lib/config/events';
-	import { Alert, Checkbox } from '@indy-center/centerline-svelte';
+	import { Alert, Checkbox, Field, Input } from '@indy-center/centerline-svelte';
 	import DateTimeInput from '$lib/components/forms/DateTimeInput.svelte';
 
 	const { data }: { data: SuperValidated<Infer<EventSchema>> } = $props();
@@ -20,6 +21,22 @@
 
 	// A warning, not an error: a long event is allowed, but often a mistyped date
 	const longHours = $derived(longEventHours($form.startTime, $form.endTime));
+
+	// The file chosen to upload, shown before it is saved
+	let bannerFile = $state<string>();
+	const bannerPreview = $derived(bannerFile ?? $form.bannerUrl);
+
+	function chooseBanner(event: Event & { currentTarget: HTMLInputElement }) {
+		const file = event.currentTarget.files?.[0];
+		bannerFile = file && URL.createObjectURL(file);
+	}
+
+	$effect(() => {
+		const shown = bannerFile;
+		return () => {
+			if (shown) URL.revokeObjectURL(shown);
+		};
+	});
 
 	const eventTypeConfig = $derived.by(
 		() =>
@@ -35,7 +52,7 @@
 	});
 </script>
 
-<form method="POST" use:enhance>
+<form method="POST" enctype="multipart/form-data" use:enhance>
 	<div class="space-y-6">
 		<!-- Basic Event Information -->
 		<div class="space-y-4">
@@ -141,22 +158,46 @@
 					></textarea>
 				</div>
 
-				<!-- Banner URL -->
-				<div>
-					<label for="bannerUrl" class="mb-2 block text-sm font-medium text-gray-300"
-						>Banner URL <span class="text-gray-500">(optional)</span>
-						{#if $errors.bannerUrl}<span class="text-red-400">- {$errors.bannerUrl}</span
-							>{/if}</label
+				<!-- Banner: an uploaded image, or the URL of one hosted elsewhere -->
+				<div class="space-y-4">
+					{#if bannerPreview}
+						<img
+							src={bannerPreview}
+							alt="The event's banner"
+							class="max-h-64 rounded-lg border border-border object-contain"
+						/>
+					{/if}
+					<Field
+						label="Upload a banner"
+						hint="A JPEG, PNG or WebP image of {BANNER_MAX_MB} MB or less. It replaces the banner below."
+						error={bannerFile ? $errors.bannerUrl?.[0] : undefined}
 					>
-					<input
-						type="url"
-						name="bannerUrl"
-						bind:value={$form.bannerUrl}
-						class="w-full rounded-lg border border-slate-600 bg-slate-700 px-4 py-2 text-white placeholder-gray-400 transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500 focus:outline-none"
-						placeholder="https://example.com/banner.jpg"
-						aria-invalid={$errors.bannerUrl ? 'true' : undefined}
-						{...$constraints.bannerUrl}
-					/>
+						{#snippet children(control)}
+							<input
+								{...control}
+								type="file"
+								name="banner"
+								accept="image/jpeg,image/png,image/webp"
+								onchange={chooseBanner}
+								class="block w-full text-foreground file:mr-4 file:min-h-11 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-input file:bg-muted file:px-4 file:text-foreground"
+							/>
+						{/snippet}
+					</Field>
+					<Field
+						label="Banner URL"
+						hint="For an image hosted elsewhere."
+						error={bannerFile ? undefined : $errors.bannerUrl?.[0]}
+					>
+						{#snippet children(control)}
+							<Input
+								{...control}
+								type="url"
+								name="bannerUrl"
+								bind:value={() => $form.bannerUrl ?? '', (url) => ($form.bannerUrl = String(url))}
+								placeholder="https://example.com/banner.jpg"
+							/>
+						{/snippet}
+					</Field>
 				</div>
 			</div>
 		</div>
