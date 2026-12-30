@@ -6,6 +6,7 @@ import { eventPositionsTable, eventsTable } from '$lib/db/schema/events';
 import { shiftLabel, shiftMove, shiftOf } from '$lib/utils/shifts';
 import { eventSchema } from '$lib/forms/events';
 import { fetchEvents } from '$lib/server/vatsim/vatsimDataClient';
+import { parseAirports } from '$lib/utils/airports';
 import { canManageEvents } from '$lib/utils/permissions.js';
 import { redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
@@ -36,6 +37,7 @@ export const load = async ({ locals, params }) => {
 			name: event.name,
 			description: event.description,
 			bannerUrl: event.bannerUrl,
+			airports: event.airports.join(', '),
 			type: event.type as 'community' | 'support',
 			rosterType: event.rosterType as 'open' | 'assigned' | 'none',
 			bookingLink: event.bookingLink,
@@ -111,6 +113,7 @@ export const actions = {
 				name: form.data.name,
 				description: form.data.description,
 				bannerUrl: form.data.bannerUrl,
+				airports: parseAirports(form.data.airports),
 				type: form.data.type,
 				rosterType: form.data.rosterType,
 				bookingLink: form.data.rosterType === 'none' && form.data.bookingLink,

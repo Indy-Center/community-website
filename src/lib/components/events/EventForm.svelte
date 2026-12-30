@@ -11,7 +11,7 @@
 		LONG_EVENT_HOURS,
 		longEventHours
 	} from '$lib/config/events';
-	import { Alert, Checkbox } from '@indy-center/centerline-svelte';
+	import { Alert, Checkbox, Field, Input } from '@indy-center/centerline-svelte';
 	import DateTimeInput from '$lib/components/forms/DateTimeInput.svelte';
 
 	const { data }: { data: SuperValidated<Infer<EventSchema>> } = $props();
@@ -70,6 +70,16 @@
 						That's more than {LONG_EVENT_HOURS} hours. Check the start and end times before saving.
 					</Alert>
 				{/if}
+
+				<Field
+					label="Airports"
+					hint="The airports the event is at, such as IND, CVG. It shows on their pages in the library."
+					error={$errors.airports?.[0]}
+				>
+					{#snippet children(control)}
+						<Input {...control} name="airports" bind:value={$form.airports} />
+					{/snippet}
+				</Field>
 
 				<!-- Event Classification -->
 				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

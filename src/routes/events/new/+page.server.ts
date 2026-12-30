@@ -1,6 +1,7 @@
 import { eventsTable } from '$lib/db/schema/events';
 import { eventSchema } from '$lib/forms/events';
 import { fetchEvents } from '$lib/server/vatsim/vatsimDataClient';
+import { parseAirports } from '$lib/utils/airports';
 import { canManageEvents } from '$lib/utils/permissions';
 import { redirect } from '@sveltejs/kit';
 import { fail, superValidate } from 'sveltekit-superforms';
@@ -26,6 +27,7 @@ export const load = async ({ locals, params, url }) => {
 				type: 'support',
 				description: vatsimEvent.description,
 				bannerUrl: vatsimEvent.banner || '',
+				airports: parseAirports(vatsimEvent.airports.map(({ icao }) => icao).join()).join(', '),
 				startTime: new Date(vatsimEvent.start_time),
 				endTime: new Date(vatsimEvent.end_time)
 			};
@@ -63,6 +65,7 @@ export const actions = {
 				name: form.data.name,
 				description: form.data.description,
 				bannerUrl: form.data.bannerUrl,
+				airports: parseAirports(form.data.airports),
 				type: form.data.type,
 				rosterType: form.data.rosterType,
 				bookingLink: form.data.rosterType === 'none' && form.data.bookingLink,

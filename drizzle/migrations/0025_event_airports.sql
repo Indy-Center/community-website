@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `airports` text DEFAULT '[]' NOT NULL;
